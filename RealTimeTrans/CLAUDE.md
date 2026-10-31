@@ -2,7 +2,10 @@
 
 ## 项目概述
 
-实时捕获 Windows 系统音频，通过语音识别 (STT) + LLM 翻译生成双语字幕，以悬浮窗口显示。
+两种互斥的工作模式（`AppConfig.Mode`）：
+
+- **实时翻译**：捕获 Windows 系统音频，通过语音识别 (STT) + LLM 翻译生成双语字幕，以悬浮窗口显示。
+- **音效提示**：根据键鼠输入和系统事件显示仿 Minecraft 的提示（如 `左键 click^_^`）。这是纯视觉效果，不捕获、不分析音频，也不需要 STT/LLM。
 
 ## 技术栈
 
@@ -16,19 +19,19 @@
 ## 构建与运行
 
 ```bash
-DOTNET="D:/project/trans/.dotnet/dotnet.exe"
+DOTNET="D:/trans/.dotnet/dotnet.exe"
 
 # 构建
-$DOTNET build D:/project/trans/RealTimeTrans/src/RealTimeTrans.csproj
+$DOTNET build D:/trans/RealTimeTrans/src/RealTimeTrans.csproj
 
 # 运行
-$DOTNET run --project D:/project/trans/RealTimeTrans/src/RealTimeTrans.csproj
+$DOTNET run --project D:/trans/RealTimeTrans/src/RealTimeTrans.csproj
 
 # 发布单文件 exe
-$DOTNET publish D:/project/trans/RealTimeTrans/src/RealTimeTrans.csproj -r win-x64 --self-contained -c Release -p:PublishSingleFile=true -o D:/project/trans/RealTimeTrans/publish
+$DOTNET publish D:/trans/RealTimeTrans/src/RealTimeTrans.csproj -r win-x64 --self-contained -c Release -p:PublishSingleFile=true -o D:/trans/RealTimeTrans/publish
 
 # 快捷启动
-D:/project/trans/RealTimeTrans/run.bat
+D:/trans/RealTimeTrans/run.bat
 ```
 
 ## 项目结构
@@ -60,11 +63,52 @@ RealTimeTrans/src/
 │   └── TranslationResult.cs    # 翻译结果
 ├── Services/
 │   └── ConfigService.cs        # config.json 读写
+├── SoundCaptions/
+│   ├── SoundCaptionController.cs   # 音效提示模式：连接事件监视器、规则引擎和提示栏
+│   ├── Core/                   # 不依赖 Windows，可在 Linux 上跑单元测试
+│   │   ├── SoundEvent.cs       # 事件类型、方向、Caption
+│   │   ├── KeyChord.cs         # 组合键与文本互转
+│   │   ├── SoundCaptionSettings.cs # 配置与规则模型
+│   │   ├── SoundCaptionPresets.cs  # 预设文字（带颜文字）、合并默认值
+│   │   ├── SoundCaptionEngine.cs   # 选规则、冷却、解析方向
+│   │   ├── CaptionBoard.cs     # 提示行的合并、淘汰、淡出
+│   │   └── InputStateTrackers.cs   # 长按过滤、电源状态边沿
+│   └── Native/
+│       ├── NativeMethods.cs    # Win32 声明
+│       ├── SoundEventMonitor.cs    # 独立消息线程上的事件来源，按需注册
+│       └── AudioEndpointWatcher.cs # 音量/静音/默认设备通知（不打开音频流）
 └── UI/
     ├── SubtitleWindow.xaml/cs  # 连续字幕窗口，含缩放手柄、点击复制
     ├── SettingsWindow.xaml/cs  # 设置页面（TabControl 多标签），含真实 Test Connection
+    ├── SettingsWindow.SoundCaptions.cs # 设置页的音效提示标签
+    ├── SoundCaptionWindow.xaml/cs  # 音效提示栏，点击穿透、不抢焦点
     └── TrayIcon.cs             # 系统托盘图标和菜单
 ```
+
+## 音效提示模式
+
+```
+Raw Input（键鼠） / WinEvent（系统提示音、对话框、菜单、最小化、通知）
+Shell Hook（窗口开关、任务栏闪烁） / 窗口消息（USB、电源、解锁）
+Core Audio 通知（音量、静音、默认设备）
+  → SoundEventMonitor（独立 STA 线程，只注册规则需要的来源）
+  → SoundCaptionController（切到 UI 线程）
+  → SoundCaptionEngine（自定义按键优先 → 预设；冷却；方向）
+  → SoundCaptionWindow / CaptionBoard（同事件刷新原行，保持一半时长后淡出）
+```
+
+**隐私约束（改动时必须保持）：**
+
+- 普通按键只显示类别，不显示具体字母；只有用户单独设置的按键才有专属文字。
+- 虚拟键码只在内存中传递，不写日志、不落盘、不上传。设置页的事件监视也只显示类别和提示文字。
+
+**其他约束：**
+
+- 键鼠用 Raw Input 而不是全局钩子：不增加输入延迟，也不注入其他进程。
+- 监听窗口是隐藏的顶层窗口，消息窗口 (`HWND_MESSAGE`) 收不到电源等广播。
+- `AudioEndpointWatcher.OnVolumeNotification` 不能拿锁：释放设备时要等回调返回，持锁会死锁。
+- 提示栏淡出用 50ms 定时器而不是 WPF 动画，避免分层窗口在游戏上方每帧重绘。
+- 通知检测靠窗口类名和标题匹配，属于尽力而为，Windows 版本或语言不同可能失效。
 
 ## 数据流
 
@@ -216,28 +260,6 @@ Pipeline 开始流式捕获后有 3 秒预热期（`WarmupPeriod`），忽略所
 - Vosk 仅支持 en/zh，选择其他语言时 STT tab 和 Language tab 显示警告
 - Deepgram 的 `DeepgramLanguage` 字段已弃用，统一使用 `SourceLangCode`
 
-## 待实现功能
-
-### 语境切换 (Context/Theme)
-
-**需求**：为翻译增加"语境"切换功能，不同语境对应不同的 LLM 翻译提示词。
-
-**具体要求**：
-- 字幕悬浮窗增加 Theme/语境 选择控件（如下拉菜单或按钮）
-- 预置语境：General（通用）、Dialogue（对话）、Technical（技术）、Academic（学术）等
-- 每个语境对应一段 LLM system prompt 片段，插入到翻译提示词中
-- 默认使用 General 语境
-- 用户可自定义语境（名称 + 提示词片段），保存到配置
-- 语境切换实时生效，不需要重启 pipeline
-
-**实现思路**：
-- `AppConfig` 新增 `TranslationContexts` 列表和 `ActiveContext` 字段
-- `LlmTranslatorService.TranslateAsync` 的 system prompt 中插入语境变量
-- `SubtitleWindow` 增加语境选择 UI
-- `SettingsWindow` 增加语境管理（新增/编辑/删除自定义语境）
-
-**⚠️ 重要：实现前必须先列计划并向用户提问确认细节。**
-
 ## 注意事项
 
 - UseWPF 和 UseWindowsForms 同时启用，需注意 `Color`/`Brushes` 类型歧义（用 `System.Windows.Media.Color` 或 `Media = System.Windows.Media` 别名）
@@ -245,3 +267,6 @@ Pipeline 开始流式捕获后有 3 秒预热期（`WarmupPeriod`），忽略所
 - `Controls = System.Windows.Controls` 别名用于解决 Button/TextBlock 等类型歧义
 - Whisper.net 和 Whisper.net.Runtime 版本必须一致（当前 1.9.0）
 - Pipeline 事件从后台线程触发，UI 更新必须用 `Dispatcher.BeginInvoke`
+- `SettingsWindow.SaveClick` 从 `AppConfig.Clone()` 开始改字段，设置页没管的字段会保留
+- Vosk 包按构建机器的系统选原生库，`UseWindowsVoskLibraries` 目标保证在 Linux 上交叉编译时也打包 Windows 版
+- `D:` 盘挂载到 WSL 时不允许 chmod，容器内维护仓库时要用不带权限和时间戳的 rsync 同步

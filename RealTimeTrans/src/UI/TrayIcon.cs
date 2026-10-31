@@ -1,17 +1,22 @@
 using System.Drawing;
 using Hardcodet.Wpf.TaskbarNotification;
+using RealTimeTrans.Models;
 
 namespace RealTimeTrans.UI;
 
 /// <summary>
-/// System tray icon with context menu (show/hide subtitle, pause, settings, exit).
+/// System tray icon with context menu (show/hide overlay, mode switch, pause, settings, exit).
 /// ShowNotification is thread-safe — dispatches to the UI thread if needed.
 /// </summary>
 public class TrayIcon : IDisposable
 {
     private TaskbarIcon? _icon;
     private bool _disposed;
+    private System.Windows.Controls.MenuItem? _switchModeItem;
+    private System.Windows.Controls.MenuItem? _captionLockItem;
 
+    public event Action? SwitchMode;
+    public event Action? ToggleCaptionLock;
     public event Action? ShowSettings;
     public event Action? ToggleSubtitle;
     public event Action? TogglePause;
@@ -29,6 +34,14 @@ public class TrayIcon : IDisposable
         subtitleItem.Click += (_, _) => ToggleSubtitle?.Invoke();
         menu.Items.Add(subtitleItem);
 
+        _switchModeItem = new System.Windows.Controls.MenuItem();
+        _switchModeItem.Click += (_, _) => SwitchMode?.Invoke();
+        menu.Items.Add(_switchModeItem);
+
+        _captionLockItem = new System.Windows.Controls.MenuItem { Header = "解锁/锁定提示栏位置" };
+        _captionLockItem.Click += (_, _) => ToggleCaptionLock?.Invoke();
+        menu.Items.Add(_captionLockItem);
+
         var settingsItem = new System.Windows.Controls.MenuItem { Header = "设置 (Settings)" };
         settingsItem.Click += (_, _) => ShowSettings?.Invoke();
         menu.Items.Add(settingsItem);
@@ -45,6 +58,26 @@ public class TrayIcon : IDisposable
 
         _icon.ContextMenu = menu;
         _icon.TrayMouseDoubleClick += (_, _) => ToggleSubtitle?.Invoke();
+    }
+
+    /// <summary>
+    /// Updates the mode-specific menu entries. Call on the UI thread.
+    /// </summary>
+    public void SetMode(AppMode mode)
+    {
+        if (_switchModeItem != null)
+        {
+            _switchModeItem.Header = mode == AppMode.Translation
+                ? "切换到音效提示"
+                : "切换到实时翻译";
+        }
+
+        if (_captionLockItem != null)
+        {
+            _captionLockItem.Visibility = mode == AppMode.SoundCaption
+                ? System.Windows.Visibility.Visible
+                : System.Windows.Visibility.Collapsed;
+        }
     }
 
     private static Icon CreateDefaultIcon()

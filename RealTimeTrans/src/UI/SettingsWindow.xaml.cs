@@ -1,18 +1,21 @@
 using System.Windows;
 using System.Windows.Controls;
 using RealTimeTrans.Models;
+using RealTimeTrans.SoundCaptions.Native;
 using RealTimeTrans.STT;
 using RealTimeTrans.Translation;
 
 namespace RealTimeTrans.UI;
 
 /// <summary>
-/// Settings dialog with 4 tabs: STT, Translator, Language, Style.
+/// Settings dialog with an app mode switch and tabs for STT, Translator, Language,
+/// Style, Context, and sound captions (SettingsWindow.SoundCaptions.cs).
 /// Supports real connection testing, model download with progress,
 /// and multi-LLM config management. Returns DialogResult=true on save.
 /// </summary>
 public partial class SettingsWindow : Window
 {
+    private readonly AppConfig _original;
     private static readonly string[] VoskModelKeys = VoskStreamingService.ModelDescriptions.Keys.ToArray();
 
     // Language list: (DisplayName, ISO 639-1 Code)
@@ -70,7 +73,7 @@ public partial class SettingsWindow : Window
     private List<TranslationContext> _contextConfigs = new();
     private bool _suppressContextSelectionChanged;
 
-    public SettingsWindow(AppConfig current)
+    public SettingsWindow(AppConfig current, SoundEventMonitor soundEventMonitor, AppMode? preselectedMode = null)
     {
         try
         {
@@ -83,6 +86,9 @@ public partial class SettingsWindow : Window
         }
 
         Result = current ?? new AppConfig();
+        _original = Result;
+        _soundEventMonitor = soundEventMonitor;
+        Closed += (_, _) => StopSoundMonitor();
 
         // Populate language ComboBoxes
         foreach (var (display, code) in SourceLanguages)
@@ -93,6 +99,10 @@ public partial class SettingsWindow : Window
         try
         {
             PopulateFields(Result);
+            PopulateSoundCaptions(Result.SoundCaptions);
+            RadioModeSoundCaption.IsChecked = (preselectedMode ?? Result.Mode) == AppMode.SoundCaption;
+            RadioModeTranslation.IsChecked = RadioModeSoundCaption.IsChecked != true;
+            UpdateModeUi();
         }
         catch (Exception ex)
         {
@@ -673,35 +683,45 @@ public partial class SettingsWindow : Window
         var activeIdx = GetSelectedLlmIndex();
         var activeLlm = activeIdx >= 0 ? _llmConfigs[activeIdx] : new TranslatorLlmConfig();
 
-        Result = new AppConfig
-        {
-            SttProvider = provider,
-            CloudSttBaseUrl = TxtCloudBaseUrl.Text.Trim(),
-            CloudSttApiKey = TxtCloudApiKey.Password.Trim(),
-            CloudSttModel = TxtCloudModel.Text.Trim(),
-            LocalWhisperModel = GetSelectedModelName(),
-            DeepgramApiKey = TxtDeepgramApiKey.Password.Trim(),
-            DeepgramModel = TxtDeepgramModel.Text.Trim(),
-            DeepgramLanguage = GetSelectedSourceLangCode(),
-            VoskModelPath = GetSelectedVoskModelName(),
-            TranslatorBaseUrl = activeLlm.BaseUrl,
-            TranslatorApiKey = activeLlm.ApiKey,
-            TranslatorModel = activeLlm.Model,
-            TranslatorLlms = _llmConfigs.ToList(),
-            ActiveTranslatorLlm = activeLlm.Name,
-            TranslationContexts = _contextConfigs.ToList(),
-            ActiveContext = GetSelectedContextIndex() >= 0 ? _contextConfigs[GetSelectedContextIndex()].Name : "General",
-            SourceLang = GetSelectedSourceLangDisplay(),
-            SourceLangCode = GetSelectedSourceLangCode(),
-            TargetLang = GetSelectedTargetLangDisplay(),
-            OriginalFontSize = SliderOriginalFontSize.Value,
-            TranslatedFontSize = SliderTranslatedFontSize.Value,
-            SubtitleOpacity = Math.Round(SliderOpacity.Value, 2),
-            SubtitleBgColor = GetSelectedBgColorHex(),
-            SubtitleBgOpacity = Math.Round(SliderBgOpacity.Value, 2),
-            IsConfigured = true
-        };
+        if (!CommitSoundRuleEdits())
+            return;
 
+        var mode = RadioModeSoundCaption.IsChecked == true ? AppMode.SoundCaption : AppMode.Translation;
+
+        // Start from a copy so fields this dialog doesn't edit survive saving.
+        var result = _original.Clone();
+        result.Mode = mode;
+        result.SttProvider = provider;
+        result.CloudSttBaseUrl = TxtCloudBaseUrl.Text.Trim();
+        result.CloudSttApiKey = TxtCloudApiKey.Password.Trim();
+        result.CloudSttModel = TxtCloudModel.Text.Trim();
+        result.LocalWhisperModel = GetSelectedModelName();
+        result.DeepgramApiKey = TxtDeepgramApiKey.Password.Trim();
+        result.DeepgramModel = TxtDeepgramModel.Text.Trim();
+        result.DeepgramLanguage = GetSelectedSourceLangCode();
+        result.VoskModelPath = GetSelectedVoskModelName();
+        result.TranslatorBaseUrl = activeLlm.BaseUrl;
+        result.TranslatorApiKey = activeLlm.ApiKey;
+        result.TranslatorModel = activeLlm.Model;
+        result.TranslatorLlms = _llmConfigs.ToList();
+        result.ActiveTranslatorLlm = activeLlm.Name;
+        result.TranslationContexts = _contextConfigs.ToList();
+        result.ActiveContext = GetSelectedContextIndex() >= 0 ? _contextConfigs[GetSelectedContextIndex()].Name : "General";
+        result.SourceLang = GetSelectedSourceLangDisplay();
+        result.SourceLangCode = GetSelectedSourceLangCode();
+        result.TargetLang = GetSelectedTargetLangDisplay();
+        result.OriginalFontSize = SliderOriginalFontSize.Value;
+        result.TranslatedFontSize = SliderTranslatedFontSize.Value;
+        result.SubtitleOpacity = Math.Round(SliderOpacity.Value, 2);
+        result.SubtitleBgColor = GetSelectedBgColorHex();
+        result.SubtitleBgOpacity = Math.Round(SliderBgOpacity.Value, 2);
+
+        // Saving in sound caption mode says nothing about whether translation has been set up.
+        result.IsConfigured = _original.IsConfigured || mode == AppMode.Translation;
+
+        ApplySoundCaptionForm(result.SoundCaptions);
+
+        Result = result;
         DialogResult = true;
     }
 

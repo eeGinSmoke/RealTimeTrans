@@ -5,6 +5,10 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RealTimeTrans", "src\RealTimeTrans.csproj", "{0A10A3DC-5A71-4AD7-8923-14ABD698161F}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{829224B1-DD2A-4DDB-8FF4-F4BD2F8CFE25}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RealTimeTrans.Tests", "tests\RealTimeTrans.Tests\RealTimeTrans.Tests.csproj", "{73DCF91C-4D01-4A00-8E7A-6F155E92261B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -18,5 +22,12 @@ Global
 		{0A10A3DC-5A71-4AD7-8923-14ABD698161F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{0A10A3DC-5A71-4AD7-8923-14ABD698161F}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{0A10A3DC-5A71-4AD7-8923-14ABD698161F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{73DCF91C-4D01-4A00-8E7A-6F155E92261B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{73DCF91C-4D01-4A00-8E7A-6F155E92261B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{73DCF91C-4D01-4A00-8E7A-6F155E92261B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{73DCF91C-4D01-4A00-8E7A-6F155E92261B}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{73DCF91C-4D01-4A00-8E7A-6F155E92261B} = {829224B1-DD2A-4DDB-8FF4-F4BD2F8CFE25}
 	EndGlobalSection
 EndGlobal

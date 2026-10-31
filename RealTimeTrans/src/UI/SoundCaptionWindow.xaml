@@ -1,0 +1,47 @@
+<Window x:Class="RealTimeTrans.UI.SoundCaptionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Sound Captions"
+        Icon="pack://application:,,,/app.ico"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        Width="420" Height="320"
+        WindowStartupLocation="Manual"
+        SourceInitialized="Window_SourceInitialized">
+    <Grid>
+        <!-- Shown only while unlocked: the whole frame is the drag handle -->
+        <Border x:Name="UnlockFrame"
+                Visibility="Collapsed"
+                Background="#55000000"
+                BorderBrush="#AAFFFFFF"
+                BorderThickness="1"
+                Cursor="SizeAll"
+                MouseLeftButtonDown="UnlockFrame_MouseLeftButtonDown"/>
+
+        <StackPanel x:Name="UnlockBar"
+                    Visibility="Collapsed"
+                    VerticalAlignment="Top"
+                    HorizontalAlignment="Center"
+                    Margin="0,8,0,0">
+            <TextBlock Text="拖动调整位置，提示从右下角向上堆叠"
+                       Foreground="White" FontSize="12"
+                       HorizontalAlignment="Center" Margin="0,0,0,6"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button Content="锁定位置" Padding="10,3" Margin="0,0,6,0" Click="LockButton_Click"/>
+                <Button Content="设置" Padding="10,3" Margin="0,0,6,0" Click="SettingsButton_Click"/>
+                <Button Content="切换到翻译" Padding="10,3" Click="SwitchModeButton_Click"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Width follows the longest row; rows stretch to match, like Minecraft's subtitle box -->
+        <StackPanel x:Name="RowsPanel"
+                    VerticalAlignment="Bottom"
+                    HorizontalAlignment="Right"
+                    IsHitTestVisible="False"/>
+    </Grid>
+</Window>

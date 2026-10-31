@@ -113,6 +113,11 @@
                           Margin="0,0,6,0"
                           VerticalAlignment="Center"
                           SelectionChanged="ContextComboBox_SelectionChanged"/>
+                <Button x:Name="SwitchModeButton"
+                        Content="音效提示"
+                        Style="{StaticResource OverlayButtonStyle}"
+                        Click="SwitchModeButton_Click"
+                        Margin="0,0,6,0"/>
                 <Button x:Name="SettingsButton"
                         Content="Settings"
                         Style="{StaticResource OverlayButtonStyle}"

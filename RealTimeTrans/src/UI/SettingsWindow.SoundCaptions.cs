@@ -1,0 +1,217 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using Input = System.Windows.Input;
+using RealTimeTrans.Models;
+using RealTimeTrans.SoundCaptions.Core;
+using RealTimeTrans.SoundCaptions.Native;
+
+namespace RealTimeTrans.UI;
+
+/// <summary>
+/// Settings tab for sound captions: rule table, custom key rules, overlay style and the event monitor.
+/// </summary>
+public partial class SettingsWindow
+{
+    private const string SoundMonitorOwner = "settings";
+    private const int SoundEventLogSize = 50;
+
+    private static readonly (CaptionDirection Value, string Label)[] DirectionOptions =
+    {
+        (CaptionDirection.None, "无"),
+        (CaptionDirection.Left, "左"),
+        (CaptionDirection.Right, "右"),
+        (CaptionDirection.FollowCursor, "跟随光标"),
+    };
+
+    private readonly SoundEventMonitor _soundEventMonitor;
+    private readonly ObservableCollection<SoundCaptionRule> _soundRules = new();
+    private KeyChord? _pendingChord;
+    private SoundCaptionEngine? _monitorEngine;
+    private bool _isSoundMonitoring;
+
+    private void PopulateSoundCaptions(SoundCaptionSettings settings)
+    {
+        ColSoundDirection.ItemsSource = DirectionOptions
+            .Select(o => new { o.Value, o.Label })
+            .ToList();
+
+        // Edit copies, so Cancel leaves the live rules untouched.
+        _soundRules.Clear();
+        foreach (var rule in SoundCaptionPresets.MergeWithDefaults(settings.Rules))
+            _soundRules.Add(rule.Clone());
+        GridSoundRules.ItemsSource = _soundRules;
+
+        SliderCaptionFontSize.Value = settings.FontSize;
+        SliderCaptionSeconds.Value = settings.DisplaySeconds;
+        SliderCaptionRows.Value = settings.MaxRows;
+        SliderCaptionBg.Value = settings.BackgroundOpacity;
+    }
+
+    private bool CommitSoundRuleEdits()
+    {
+        // Commit the open cell, then its row. This fails when a cell holds an invalid value.
+        var committed = GridSoundRules.CommitEdit(DataGridEditingUnit.Cell, true)
+                        && GridSoundRules.CommitEdit(DataGridEditingUnit.Row, true);
+        if (!committed)
+        {
+            SettingsTabs.SelectedItem = SoundCaptionTab;
+            TxtStatus.Text = "音效提示表格里有无效内容，冷却时间要填整数。";
+        }
+        return committed;
+    }
+
+    private void ApplySoundCaptionForm(SoundCaptionSettings target)
+    {
+        target.Rules = _soundRules.Select(r => r.Clone()).ToList();
+        target.FontSize = SliderCaptionFontSize.Value;
+        target.DisplaySeconds = SliderCaptionSeconds.Value;
+        target.MaxRows = (int)SliderCaptionRows.Value;
+        target.BackgroundOpacity = Math.Round(SliderCaptionBg.Value, 2);
+    }
+
+    private void AppModeChanged(object sender, RoutedEventArgs e)
+    {
+        // Fires during InitializeComponent, before these controls exist.
+        if (TestConnectionBtn != null && SettingsTabs != null)
+            UpdateModeUi();
+    }
+
+    private void UpdateModeUi()
+    {
+        var isSoundMode = RadioModeSoundCaption.IsChecked == true;
+
+        // Connection tests only mean something for the translation services.
+        TestConnectionBtn.Visibility = isSoundMode ? Visibility.Collapsed : Visibility.Visible;
+        if (isSoundMode)
+            SettingsTabs.SelectedItem = SoundCaptionTab;
+    }
+
+    private void SoundChord_PreviewKeyDown(object sender, Input.KeyEventArgs e)
+    {
+        e.Handled = true;
+
+        var key = e.Key == Input.Key.System ? e.SystemKey : e.Key;
+        if (key is Input.Key.LeftCtrl or Input.Key.RightCtrl or Input.Key.LeftShift or Input.Key.RightShift
+            or Input.Key.LeftAlt or Input.Key.RightAlt or Input.Key.LWin or Input.Key.RWin
+            or Input.Key.ImeProcessed or Input.Key.None)
+            return;
+
+        var modifiers = KeyModifiers.None;
+        var wpfModifiers = Input.Keyboard.Modifiers;
+        if (wpfModifiers.HasFlag(Input.ModifierKeys.Control)) modifiers |= KeyModifiers.Ctrl;
+        if (wpfModifiers.HasFlag(Input.ModifierKeys.Shift)) modifiers |= KeyModifiers.Shift;
+        if (wpfModifiers.HasFlag(Input.ModifierKeys.Alt)) modifiers |= KeyModifiers.Alt;
+        if (wpfModifiers.HasFlag(Input.ModifierKeys.Windows)) modifiers |= KeyModifiers.Win;
+
+        var chord = new KeyChord(modifiers, Input.KeyInterop.VirtualKeyFromKey(key));
+        _pendingChord = chord;
+        TxtSoundChord.Text = chord.ToString();
+    }
+
+    private void AddSoundRuleClick(object sender, RoutedEventArgs e)
+    {
+        if (_pendingChord is not { } chord)
+        {
+            TxtStatus.Text = "请先点按键框，再按下想设置的按键。";
+            return;
+        }
+
+        var text = TxtSoundChordText.Text.Trim();
+        if (text.Length == 0)
+        {
+            TxtStatus.Text = "请填写要显示的文字。";
+            return;
+        }
+
+        var chordText = chord.ToString();
+        if (_soundRules.Any(r => r.KeyChord == chordText))
+        {
+            TxtStatus.Text = $"按键 {chordText} 已经有规则了，可以直接在表格里改。";
+            return;
+        }
+
+        var rule = new SoundCaptionRule { KeyChord = chordText, Text = text, CooldownMs = 30 };
+        _soundRules.Add(rule);
+        GridSoundRules.ScrollIntoView(rule);
+        GridSoundRules.SelectedItem = rule;
+
+        _pendingChord = null;
+        TxtSoundChord.Text = string.Empty;
+        TxtSoundChordText.Text = string.Empty;
+        TxtStatus.Text = string.Empty;
+    }
+
+    private void DeleteSoundRuleClick(object sender, RoutedEventArgs e)
+    {
+        if (GridSoundRules.SelectedItem is not SoundCaptionRule rule)
+            return;
+
+        if (rule.Kind != null)
+        {
+            TxtStatus.Text = "预设事件不能删除，取消勾选“启用”即可关闭。";
+            return;
+        }
+
+        _soundRules.Remove(rule);
+    }
+
+    private void ResetSoundRulesClick(object sender, RoutedEventArgs e)
+    {
+        if (!CommitSoundRuleEdits())
+            return;
+
+        // Custom key rules are the user's own, so only presets go back to default.
+        var customRules = _soundRules.Where(r => r.Kind == null).ToList();
+        _soundRules.Clear();
+        foreach (var rule in SoundCaptionPresets.CreateDefaultRules().Concat(customRules))
+            _soundRules.Add(rule);
+    }
+
+    private void SoundMonitorClick(object sender, RoutedEventArgs e)
+    {
+        if (_isSoundMonitoring)
+        {
+            StopSoundMonitor();
+            return;
+        }
+
+        if (!CommitSoundRuleEdits())
+            return;
+
+        _monitorEngine = new SoundCaptionEngine(_soundRules);
+        LstSoundEvents.Items.Clear();
+
+        _soundEventMonitor.EventRaised += OnMonitorEvent;
+        _soundEventMonitor.Acquire(SoundMonitorOwner, SoundCaptionPresets.RequiredKinds(_soundRules));
+        _isSoundMonitoring = true;
+        BtnSoundMonitor.Content = "停止事件监视";
+    }
+
+    private void StopSoundMonitor()
+    {
+        if (!_isSoundMonitoring)
+            return;
+
+        _soundEventMonitor.EventRaised -= OnMonitorEvent;
+        _soundEventMonitor.Release(SoundMonitorOwner);
+        _isSoundMonitoring = false;
+        _monitorEngine = null;
+        BtnSoundMonitor.Content = "开始事件监视";
+    }
+
+    // Monitor thread. The log shows the event category and caption, never which key was pressed.
+    private void OnMonitorEvent(SoundEvent e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_monitorEngine?.Process(e, Environment.TickCount64) is not { } caption)
+                return;
+
+            var line = $"{DateTime.Now:HH:mm:ss}  {SoundCaptionPresets.EventName(e.Kind)} → {caption.Text}";
+            LstSoundEvents.Items.Insert(0, line);
+            while (LstSoundEvents.Items.Count > SoundEventLogSize)
+                LstSoundEvents.Items.RemoveAt(LstSoundEvents.Items.Count - 1);
+        });
+    }
+}

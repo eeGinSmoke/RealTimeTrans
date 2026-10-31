@@ -39,6 +39,7 @@ public partial class SubtitleWindow : Window
     public event EventHandler? SettingsRequested;
     public event EventHandler? PauseToggled;
     public event EventHandler? ExitRequested;
+    public event EventHandler? SwitchModeRequested;
     public event EventHandler<string>? ContextChanged;
 
     public SubtitleWindow()
@@ -474,6 +475,11 @@ public partial class SubtitleWindow : Window
     private void PauseButton_Click(object sender, RoutedEventArgs e)
     {
         PauseToggled?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SwitchModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchModeRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)

@@ -18,9 +18,22 @@
   <ItemGroup>
     <PackageReference Include="Hardcodet.NotifyIcon.Wpf" Version="1.1.0" />
     <PackageReference Include="NAudio" Version="2.2.1" />
-    <PackageReference Include="Vosk" Version="0.3.38" />
+    <PackageReference Include="Vosk" Version="0.3.38" GeneratePathProperty="true" />
     <PackageReference Include="Whisper.net" Version="1.9.0" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.0" />
   </ItemGroup>
+
+  <!-- Vosk's package picks native libraries by the build machine's OS. This app only runs on
+       Windows, so a build on Linux must still ship the Windows libraries. -->
+  <Target Name="UseWindowsVoskLibraries" BeforeTargets="AssignTargetPaths" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <ItemGroup>
+      <None Remove="@(NativeLibs)" />
+      <VoskWindowsLibs Include="$(PkgVosk)/build/lib/win-x64/*.dll" />
+      <None Include="@(VoskWindowsLibs)">
+        <Link>%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </None>
+    </ItemGroup>
+  </Target>
 
 </Project>

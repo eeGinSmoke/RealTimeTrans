@@ -1,3 +1,6 @@
+using System.Text.Json;
+using RealTimeTrans.SoundCaptions.Core;
+
 namespace RealTimeTrans.Models;
 
 /// <summary>
@@ -7,6 +10,8 @@ namespace RealTimeTrans.Models;
 /// </summary>
 public class AppConfig
 {
+    public AppMode Mode { get; set; } = AppMode.Translation;
+
     public SttProviderType SttProvider { get; set; } = SttProviderType.Cloud;
     public string CloudSttBaseUrl { get; set; } = string.Empty;
     public string CloudSttApiKey { get; set; } = string.Empty;
@@ -41,7 +46,24 @@ public class AppConfig
     public List<TranslationContext> TranslationContexts { get; set; } = new();
     public string ActiveContext { get; set; } = "General";
 
+    public SoundCaptionSettings SoundCaptions { get; set; } = new();
+
     public bool IsConfigured { get; set; } = false;
+
+    /// <summary>
+    /// Deep copy, so a settings dialog can edit freely and only touch the fields it owns.
+    /// </summary>
+    public AppConfig Clone() =>
+        JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this)) ?? new AppConfig();
+}
+
+/// <summary>
+/// What the app does while running. The two modes are mutually exclusive.
+/// </summary>
+public enum AppMode
+{
+    Translation,
+    SoundCaption
 }
 
 /// <summary>
