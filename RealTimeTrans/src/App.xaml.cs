@@ -31,6 +31,7 @@ public partial class App : System.Windows.Application
     private TrayIcon? _trayIcon;
     private bool _isRestarting; // Prevents reentrant RestartTranslation calls
     private bool _isExiting;    // Guards against operations during shutdown
+    private bool _subtitleHiddenByUser;
 
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
@@ -174,6 +175,7 @@ public partial class App : System.Windows.Application
     {
         _audioBuffer = new AudioBuffer();
         _audioCapture = new AudioCapture(_audioBuffer);
+        _audioCapture.Notice += msg => _trayIcon?.ShowNotification("RealTimeTrans", msg);
 
         var isStreaming = Config.SttProvider is SttProviderType.StreamingDeepgram or SttProviderType.StreamingVosk;
 
@@ -200,9 +202,14 @@ public partial class App : System.Windows.Application
         _pipeline.TranslationContext = Config.TranslationContexts
             .FirstOrDefault(c => c.Name == Config.ActiveContext)?.PromptSnippet;
 
-        _pipeline.TranslationReady += result =>
+        // Vosk often hallucinates common words (e.g. "the") from background noise right after starting.
+        _pipeline.StreamingWarmup = Config.SttProvider == SttProviderType.StreamingVosk
+            ? TimeSpan.FromSeconds(3)
+            : TimeSpan.Zero;
+
+        _pipeline.SegmentChanged += segment =>
         {
-            _subtitleWindow?.UpdateSubtitle(result);
+            _subtitleWindow?.UpdateSegment(segment);
         };
 
         _pipeline.InterimReady += text =>
@@ -210,19 +217,46 @@ public partial class App : System.Windows.Application
             _subtitleWindow?.UpdateInterim(text);
         };
 
+        _pipeline.InterimCleared += () =>
+        {
+            _subtitleWindow?.ClearInterim();
+        };
+
         _pipeline.ErrorOccurred += msg =>
         {
             _trayIcon?.ShowNotification("RealTimeTrans", msg);
-            _subtitleWindow?.ShowStatus(msg);
         };
 
-        _pipeline.StatusChanged += msg =>
+        _pipeline.StatusChanged += status =>
         {
-            _subtitleWindow?.ShowStatus(msg);
+            _subtitleWindow?.SetStatus(status);
         };
 
+        // The window survives a settings change, so subtitles and position carry over.
+        if (_subtitleWindow == null)
+            CreateSubtitleWindow();
+        else
+            _subtitleWindow.BeginSession();
+
+        var window = _subtitleWindow!;
+        window.ApplyConfig(Config);
+        window.LevelProvider = () => _audioCapture?.CurrentLevel ?? 0f;
+        if (!window.IsVisible && !_subtitleHiddenByUser)
+            window.Show();
+
+        // Populate context list in subtitle window
+        window.SetContexts(Config.TranslationContexts.Select(c => c.Name));
+        window.SetActiveContext(Config.ActiveContext);
+
+        // Show provider info in status bar
+        window.ShowProvider(GetSttDisplayName(), GetActiveTranslatorLlm()?.Name ?? "LLM", Config.ActiveContext);
+
+        _ = _pipeline.StartAsync();
+    }
+
+    private void CreateSubtitleWindow()
+    {
         _subtitleWindow = new SubtitleWindow();
-        _subtitleWindow.ApplyConfig(Config);
         _subtitleWindow.SettingsRequested += (_, _) => ShowSettings(forceOpen: false);
         _subtitleWindow.PauseToggled += (_, _) => TogglePause();
         _subtitleWindow.ExitRequested += (_, _) => ExitApp();
@@ -235,39 +269,29 @@ public partial class App : System.Windows.Application
             {
                 Config.ActiveContext = contextName;
                 if (_pipeline != null) _pipeline.TranslationContext = ctx.PromptSnippet;
-                var sttName = Config.SttProvider switch
-                {
-                    SttProviderType.Local => "Whisper",
-                    SttProviderType.Cloud => "Cloud STT",
-                    SttProviderType.StreamingDeepgram => "Deepgram",
-                    SttProviderType.StreamingVosk => "Vosk",
-                    _ => "STT"
-                };
-                var llmName = GetActiveTranslatorLlm()?.Name ?? "LLM";
-                _subtitleWindow?.ShowProvider(sttName, llmName, contextName);
+                _subtitleWindow?.ShowProvider(GetSttDisplayName(), GetActiveTranslatorLlm()?.Name ?? "LLM", contextName);
                 ConfigService.Save(Config);
             }
         };
-        _subtitleWindow.Show();
-
-        // Populate context list in subtitle window
-        _subtitleWindow.SetContexts(Config.TranslationContexts.Select(c => c.Name));
-        _subtitleWindow.SetActiveContext(Config.ActiveContext);
-
-        // Show provider info in status bar
-        var sttName = Config.SttProvider switch
+        _subtitleWindow.GeometryChanged += rect =>
         {
-            SttProviderType.Local => "Whisper",
-            SttProviderType.Cloud => "Cloud STT",
-            SttProviderType.StreamingDeepgram => "Deepgram",
-            SttProviderType.StreamingVosk => "Vosk",
-            _ => "STT"
+            if (_isExiting) return;
+            Config.SubtitleLeft = rect.Left;
+            Config.SubtitleTop = rect.Top;
+            Config.SubtitleWidth = rect.Width;
+            Config.SubtitleHeight = rect.Height;
+            ConfigService.Save(Config);
         };
-        var llmName = GetActiveTranslatorLlm()?.Name ?? "LLM";
-        _subtitleWindow.ShowProvider(sttName, llmName, Config.ActiveContext);
-
-        _ = _pipeline.StartAsync();
     }
+
+    private static string GetSttDisplayName() => Config.SttProvider switch
+    {
+        SttProviderType.Local => "Whisper",
+        SttProviderType.Cloud => "Cloud STT",
+        SttProviderType.StreamingDeepgram => "Deepgram",
+        SttProviderType.StreamingVosk => "Vosk",
+        _ => "STT"
+    };
 
     private ISttService CreateSttService()
     {
@@ -327,6 +351,7 @@ public partial class App : System.Windows.Application
         // Pause the active mode while settings are open. Locking first saves a dragged
         // overlay position into Config, which the settings dialog copies from.
         var captionsWerePaused = _soundCaptions?.IsPaused == true;
+        var pipelineWasPaused = _pipeline?.IsPaused == true;
         _pipeline?.Pause();
         _soundCaptions?.Lock();
         _soundCaptions?.Pause();
@@ -367,7 +392,7 @@ public partial class App : System.Windows.Application
             catch { }
             System.Windows.MessageBox.Show(ex.ToString(), "Settings Error",
                 System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
-            _pipeline?.Resume();
+            if (!pipelineWasPaused) _pipeline?.Resume();
             if (!captionsWerePaused) _soundCaptions?.Resume();
             return;
         }
@@ -384,8 +409,8 @@ public partial class App : System.Windows.Application
         }
         else
         {
-            // Cancelled — resume the active mode
-            _pipeline?.Resume();
+            // Cancelled — resume the active mode, unless the user had paused it before opening settings
+            if (!pipelineWasPaused) _pipeline?.Resume();
             if (!captionsWerePaused) _soundCaptions?.Resume();
         }
     }
@@ -403,11 +428,14 @@ public partial class App : System.Windows.Application
         try
         {
             var oldPipeline = _pipeline;
-            var oldWindow = _subtitleWindow;
             var oldCaptions = _soundCaptions;
 
+            // Staying in translation keeps the window; leaving translation closes it.
+            var oldWindow = Config.Mode == AppMode.Translation ? null : _subtitleWindow;
+            if (oldWindow != null)
+                _subtitleWindow = null;
+
             _pipeline = null;
-            _subtitleWindow = null;
             _soundCaptions = null;
 
             oldCaptions?.Dispose();
@@ -453,6 +481,7 @@ public partial class App : System.Windows.Application
         {
             if (win.IsVisible) win.Hide();
             else win.Show();
+            _subtitleHiddenByUser = !win.IsVisible;
         }
         catch { }
     }
@@ -482,16 +511,11 @@ public partial class App : System.Windows.Application
 
         try
         {
+            // The pipeline publishes its status, and the subtitle window's pause button follows it.
             if (pipeline.IsPaused)
-            {
                 pipeline.Resume();
-                _subtitleWindow?.SetPaused(false);
-            }
             else
-            {
                 pipeline.Pause();
-                _subtitleWindow?.SetPaused(true);
-            }
         }
         catch { }
     }

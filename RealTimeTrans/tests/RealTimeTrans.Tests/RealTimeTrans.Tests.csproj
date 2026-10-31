@@ -10,7 +10,14 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\SoundCaptions\Core\*.cs" Link="Linked\Core\%(Filename)%(Extension)" />
-    <Compile Include="..\..\src\Models\AppConfig.cs" Link="Linked\AppConfig.cs" />
+    <Compile Include="..\..\src\Models\*.cs" Link="Linked\Models\%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\Pipeline\*.cs" Link="Linked\Pipeline\%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\Translation\*.cs" Link="Linked\Translation\%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\Audio\AudioBuffer.cs" Link="Linked\Audio\AudioBuffer.cs" />
+    <Compile Include="..\..\src\Audio\IAudioSource.cs" Link="Linked\Audio\IAudioSource.cs" />
+    <Compile Include="..\..\src\STT\ISttService.cs" Link="Linked\STT\ISttService.cs" />
+    <Compile Include="..\..\src\STT\IStreamingSttService.cs" Link="Linked\STT\IStreamingSttService.cs" />
+    <Compile Include="..\..\src\STT\DeepgramStreamingService.cs" Link="Linked\STT\DeepgramStreamingService.cs" />
   </ItemGroup>
 
   <ItemGroup>

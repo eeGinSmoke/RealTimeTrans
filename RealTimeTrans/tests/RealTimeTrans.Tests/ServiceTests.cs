@@ -1,0 +1,286 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http;
+using System.Net.WebSockets;
+using System.Text;
+using RealTimeTrans.STT;
+using RealTimeTrans.Translation;
+using Xunit;
+
+namespace RealTimeTrans.Tests;
+
+public class LlmTranslatorTests
+{
+    private sealed class SseHandler : HttpMessageHandler
+    {
+        private readonly HttpStatusCode _status;
+        private readonly string _body;
+        public SseHandler(string body, HttpStatusCode status = HttpStatusCode.OK)
+        {
+            _body = body;
+            _status = status;
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(_status) { Content = new StringContent(_body) });
+    }
+
+    private static string Delta(string content) =>
+        "data: {\"choices\":[{\"delta\":{\"content\":\"" + content + "\"}}]}\n\n";
+
+    [Fact]
+    public async Task ReportsGrowingText_AndReturnsTheWhole()
+    {
+        var body = Delta("你") + "data: {\"choices\":[]}\n\n" + ": comment\n\n" +
+                   "data: {not json\n\n" + Delta("好") + Delta("") + "data: [DONE]\n\n" + Delta("ignored");
+        var service = new LlmTranslatorService("http://test/v1", "key", "model", new SseHandler(body));
+        var partials = new List<string>();
+
+        var result = await service.TranslateAsync("hi", "English", "Chinese", null, CancellationToken.None, partials.Add);
+
+        Assert.Equal("你好", result);
+        Assert.Equal(new[] { "你", "你好" }, partials);
+    }
+
+    [Fact]
+    public async Task WorksWithoutAPartialCallback()
+    {
+        var service = new LlmTranslatorService("http://test", "key", "model", new SseHandler(Delta("好")));
+        Assert.Equal("好", await service.TranslateAsync("hi", "en", "zh", null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ApiError_Throws()
+    {
+        var service = new LlmTranslatorService("http://test", "key", "model", new SseHandler("nope", HttpStatusCode.Unauthorized));
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            service.TranslateAsync("hi", "en", "zh", null, CancellationToken.None));
+        Assert.Contains("401", ex.Message);
+    }
+}
+
+/// <summary>Exercises the real WebSocket code against a local server that behaves like Deepgram.</summary>
+public sealed class DeepgramConnectionTests : IAsyncDisposable
+{
+    private sealed record Received(WebSocketMessageType Type, string Text, int Length);
+
+    private readonly HttpListener _listener = new();
+    private readonly CancellationTokenSource _cts = new();
+    private readonly ConcurrentQueue<Received> _received = new();
+    private readonly ConcurrentQueue<WebSocket> _connections = new();
+    private readonly Uri _endpoint;
+    private int _connectionCount;
+
+    public DeepgramConnectionTests()
+    {
+        var port = FreePort();
+        _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        _listener.Start();
+        _endpoint = new Uri($"ws://127.0.0.1:{port}/v1/listen");
+        _ = Task.Run(AcceptLoopAsync);
+    }
+
+    private static int FreePort()
+    {
+        var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
+
+    private async Task AcceptLoopAsync()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                var context = await _listener.GetContextAsync();
+                if (RejectConnections)
+                {
+                    context.Response.StatusCode = 503;
+                    context.Response.Close();
+                    continue;
+                }
+
+                var ws = (await context.AcceptWebSocketAsync(null)).WebSocket;
+                Interlocked.Increment(ref _connectionCount);
+                _connections.Enqueue(ws);
+                _ = Task.Run(() => ServerReadLoopAsync(ws));
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private async Task ServerReadLoopAsync(WebSocket ws)
+    {
+        var buffer = new byte[65536];
+        try
+        {
+            while (ws.State == WebSocketState.Open)
+            {
+                var result = await ws.ReceiveAsync(buffer, _cts.Token);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+                    return;
+                }
+                _received.Enqueue(new Received(result.MessageType,
+                    Encoding.UTF8.GetString(buffer, 0, result.Count), result.Count));
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private volatile bool RejectConnections;
+
+    private DeepgramStreamingService CreateService(int keepAliveMs = 60000, int reconnectMs = 20) =>
+        new("key", _endpoint, TimeSpan.FromMilliseconds(keepAliveMs), TimeSpan.FromMilliseconds(reconnectMs));
+
+    private static async Task SendTranscript(WebSocket ws, string text, bool isFinal)
+    {
+        var json = "{\"channel\":{\"alternatives\":[{\"transcript\":\"" + text + "\"}]},\"is_final\":" +
+                   (isFinal ? "true" : "false") + "}";
+        await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ReceivesTranscripts_AndSendsAudio()
+    {
+        var service = CreateService();
+        var results = new ConcurrentQueue<SttResult>();
+        service.ResultReceived += results.Enqueue;
+        await service.StartAsync(CancellationToken.None);
+        await PipelineHarness.Until(() => !_connections.IsEmpty, "connection");
+
+        await service.SendAudioAsync(new byte[320], CancellationToken.None);
+        await PipelineHarness.Until(() => _received.Any(r => r.Type == WebSocketMessageType.Binary && r.Length == 320), "audio");
+
+        var server = _connections.First();
+        await SendTranscript(server, "你好", isFinal: false);
+        await SendTranscript(server, "你好世界", isFinal: true);
+        await PipelineHarness.Until(() => results.Count == 2, "transcripts");
+
+        Assert.Equal(new SttResult("你好", false), results.ElementAt(0));
+        Assert.Equal(new SttResult("你好世界", true), results.ElementAt(1));
+        await service.StopAsync();
+    }
+
+    [Fact]
+    public async Task SendsKeepAlive_WhileNoAudioFlows()
+    {
+        var service = CreateService(keepAliveMs: 30);
+        await service.StartAsync(CancellationToken.None);
+
+        await PipelineHarness.Until(() => _received.Count(r => r.Type == WebSocketMessageType.Text) >= 3, "keepalives");
+        Assert.All(_received, r => Assert.Contains("KeepAlive", r.Text));
+        await service.StopAsync();
+    }
+
+    [Fact]
+    public async Task SkipsKeepAlive_WhileAudioFlows()
+    {
+        var service = CreateService(keepAliveMs: 200);
+        await service.StartAsync(CancellationToken.None);
+
+        for (var i = 0; i < 12; i++)
+        {
+            await service.SendAudioAsync(new byte[10], CancellationToken.None);
+            await Task.Delay(50);
+        }
+
+        Assert.DoesNotContain(_received, r => r.Type == WebSocketMessageType.Text);
+        await service.StopAsync();
+    }
+
+    [Fact]
+    public async Task Reconnects_AfterServerCloses_AndKeepsWorking()
+    {
+        var service = CreateService();
+        var results = new ConcurrentQueue<SttResult>();
+        var states = new ConcurrentQueue<SttConnectionStatus>();
+        service.ResultReceived += results.Enqueue;
+        service.ConnectionChanged += states.Enqueue;
+        await service.StartAsync(CancellationToken.None);
+        await PipelineHarness.Until(() => _connectionCount == 1, "first connection");
+
+        await _connections.First().CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "idle", CancellationToken.None);
+
+        await PipelineHarness.Until(() => _connectionCount == 2, "reconnect");
+        await PipelineHarness.Until(() => states.Any(s => s.IsConnected), "connected state");
+        Assert.False(states.First().IsConnected);
+        Assert.Equal("idle", states.First().Detail);
+
+        await SendTranscript(_connections.Last(), "回来了", isFinal: true);
+        await PipelineHarness.Until(() => !results.IsEmpty, "transcript after reconnect");
+
+        await service.SendAudioAsync(new byte[99], CancellationToken.None);
+        await PipelineHarness.Until(() => _received.Any(r => r.Length == 99), "audio after reconnect");
+        await service.StopAsync();
+    }
+
+    [Fact]
+    public async Task KeepsRetrying_WhileServerRefuses()
+    {
+        var service = CreateService(reconnectMs: 10);
+        var states = new ConcurrentQueue<SttConnectionStatus>();
+        service.ConnectionChanged += states.Enqueue;
+        await service.StartAsync(CancellationToken.None);
+        await PipelineHarness.Until(() => _connectionCount == 1, "first connection");
+
+        RejectConnections = true;
+        await _connections.First().CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+        await PipelineHarness.Until(() => states.Count >= 3, "failed attempts reported");
+        Assert.All(states, s => Assert.False(s.IsConnected));
+
+        RejectConnections = false;
+        await PipelineHarness.Until(() => _connectionCount == 2 && states.Last().IsConnected, "recovered");
+        await service.StopAsync();
+    }
+
+    [Fact]
+    public async Task AudioDuringAnOutage_IsDroppedQuietly()
+    {
+        var service = CreateService(reconnectMs: 5000);
+        await service.StartAsync(CancellationToken.None);
+        await PipelineHarness.Until(() => _connectionCount == 1, "first connection");
+
+        await _connections.First().CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+        await Task.Delay(100);
+
+        await service.SendAudioAsync(new byte[10], CancellationToken.None);
+        await service.StopAsync();
+    }
+
+    [Fact]
+    public async Task Stop_ClosesCleanly_WithoutReconnecting()
+    {
+        var service = CreateService();
+        var states = new ConcurrentQueue<SttConnectionStatus>();
+        service.ConnectionChanged += states.Enqueue;
+        await service.StartAsync(CancellationToken.None);
+        await PipelineHarness.Until(() => _connectionCount == 1, "first connection");
+
+        await service.StopAsync();
+        await Task.Delay(100);
+
+        Assert.Equal(1, _connectionCount);
+        Assert.Empty(states);
+
+        await service.SendAudioAsync(new byte[10], CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task FirstConnectFailure_GoesToTheCaller()
+    {
+        RejectConnections = true;
+        var service = CreateService();
+        await Assert.ThrowsAsync<WebSocketException>(() => service.StartAsync(CancellationToken.None));
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        _listener.Close();
+        return ValueTask.CompletedTask;
+    }
+}

@@ -194,6 +194,7 @@ public partial class SettingsWindow : Window
         LblTranslatedFontSize.Text = config.TranslatedFontSize.ToString("0");
         SliderOpacity.Value = config.SubtitleOpacity;
         LblOpacity.Text = config.SubtitleOpacity.ToString("0.00");
+        SliderMaxEntries.Value = config.SubtitleMaxEntries;
 
         // Background color
         BgBlack.IsChecked = config.SubtitleBgColor == "#000000";
@@ -715,6 +716,7 @@ public partial class SettingsWindow : Window
         result.SubtitleOpacity = Math.Round(SliderOpacity.Value, 2);
         result.SubtitleBgColor = GetSelectedBgColorHex();
         result.SubtitleBgOpacity = Math.Round(SliderBgOpacity.Value, 2);
+        result.SubtitleMaxEntries = (int)SliderMaxEntries.Value;
 
         // Saving in sound caption mode says nothing about whether translation has been set up.
         result.IsConfigured = _original.IsConfigured || mode == AppMode.Translation;

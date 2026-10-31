@@ -186,6 +186,13 @@
                             <TextBlock x:Name="LblOpacity" Text="0.85" Width="30" TextAlignment="Center"/>
                         </StackPanel>
 
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <TextBlock Text="字幕条数:" Width="80"/>
+                            <Slider x:Name="SliderMaxEntries" Minimum="1" Maximum="30" Width="180"
+                                    IsSnapToTickEnabled="True" TickFrequency="1" Value="5"/>
+                            <TextBlock Text="{Binding Value, ElementName=SliderMaxEntries}" Width="30" TextAlignment="Center"/>
+                        </StackPanel>
+
                         <!-- Background color -->
                         <TextBlock Text="背景颜色:" Margin="0,12,0,4"/>
                         <WrapPanel x:Name="BgColorPanel" Margin="0,0,0,4">

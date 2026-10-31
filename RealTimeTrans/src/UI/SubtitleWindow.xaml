@@ -11,7 +11,9 @@
         ShowActivated="False"
         MinWidth="300" MinHeight="60"
         Width="800" Height="300"
-        Loaded="Window_Loaded"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave"
+        LocationChanged="Window_LocationChanged"
         SizeChanged="Window_SizeChanged">
 
     <Window.Resources>
@@ -19,8 +21,9 @@
             <Setter Property="Background" Value="#55000000"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="14"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -51,41 +54,68 @@
     <Border x:Name="AnimatedBorder"
             CornerRadius="12"
             Background="#AA000000"
-            Padding="16,10"
+            Padding="14,8"
             MouseLeftButtonDown="AnimatedBorder_MouseLeftButtonDown">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Status + always-visible pause button -->
+            <!-- Header: pause, status light with provider, status text with input level -->
             <Grid Grid.Row="0" Margin="0,0,0,4">
-                <TextBlock x:Name="ProviderText"
-                           FontSize="10"
-                           Foreground="#66FFFFFF"
-                           Text=""
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusText"
-                           FontSize="10"
-                           Foreground="#88FFFFFF"
-                           Text=""
-                           HorizontalAlignment="Right"
-                           VerticalAlignment="Center"/>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
                 <Button x:Name="PauseToggleButton"
-                        Content="⏸"
-                        FontSize="14"
-                        Width="28" Height="28"
-                        Background="#44000000"
-                        Foreground="White"
-                        BorderThickness="0"
+                        Grid.Column="0"
+                        Style="{StaticResource OverlayButtonStyle}"
+                        Content="&#xE769;"
+                        FontSize="12"
+                        Padding="0"
+                        Width="26" Height="26"
                         HorizontalAlignment="Left"
-                        VerticalAlignment="Center"
-                        Cursor="Hand"
                         Click="PauseButton_Click"
                         ToolTip="暂停/继续"/>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="StatusDot"
+                             Width="8" Height="8"
+                             Fill="#99FFFFFF"
+                             Margin="0,0,6,0"
+                             VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ProviderText"
+                               FontSize="10"
+                               Foreground="#88FFFFFF"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusText"
+                               FontSize="10"
+                               Foreground="#AAFFFFFF"
+                               MaxWidth="240"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0"/>
+                    <Border Width="40" Height="4"
+                            CornerRadius="2"
+                            Background="#22FFFFFF"
+                            VerticalAlignment="Center"
+                            ToolTip="正在捕获的系统音量">
+                        <Border x:Name="LevelBar"
+                                Width="0"
+                                CornerRadius="2"
+                                Background="#99FFFFFF"
+                                HorizontalAlignment="Left"/>
+                    </Border>
+                </StackPanel>
             </Grid>
 
             <!-- Translation entries -->
@@ -95,50 +125,74 @@
                           HorizontalScrollBarVisibility="Disabled"
                           BorderThickness="0"
                           Background="Transparent"
-                          MouseEnter="TranslationScroller_MouseEnter"
-                          MouseLeave="TranslationScroller_MouseLeave">
+                          ScrollChanged="TranslationScroller_ScrollChanged">
                 <StackPanel x:Name="TranslationStack"/>
             </ScrollViewer>
 
-            <!-- Control panel (shown on hover) -->
-            <StackPanel x:Name="ControlPanel"
-                        Grid.Row="2"
-                        Orientation="Horizontal"
-                        HorizontalAlignment="Center"
-                        Margin="0,8,0,0"
-                        Visibility="Collapsed">
-                <ComboBox x:Name="ContextComboBox"
-                          Width="100"
-                          FontSize="12"
-                          Margin="0,0,6,0"
-                          VerticalAlignment="Center"
-                          SelectionChanged="ContextComboBox_SelectionChanged"/>
-                <Button x:Name="SwitchModeButton"
-                        Content="音效提示"
-                        Style="{StaticResource OverlayButtonStyle}"
-                        Click="SwitchModeButton_Click"
-                        Margin="0,0,6,0"/>
-                <Button x:Name="SettingsButton"
-                        Content="Settings"
-                        Style="{StaticResource OverlayButtonStyle}"
-                        Click="SettingsButton_Click"
-                        Margin="0,0,6,0"/>
-                <Button x:Name="CloseButton"
-                        Content="Close"
-                        Style="{StaticResource OverlayButtonStyle}"
-                        Click="CloseButton_Click"
-                        Margin="0,0,6,0"/>
-                <Button x:Name="ClearButton"
-                        Content="Clear"
-                        Style="{StaticResource OverlayButtonStyle}"
-                        Click="ClearButton_Click"
-                        Margin="0,0,6,0"/>
-                <Button x:Name="ExitButton"
-                        Content="Exit"
-                        Style="{StaticResource OverlayButtonStyle}"
-                        Click="ExitButton_Click"/>
-            </StackPanel>
+            <!-- Shown while reading older rows, above the row that keeps arriving -->
+            <Button x:Name="JumpToLatestButton"
+                    Grid.Row="1"
+                    Visibility="Collapsed"
+                    Style="{StaticResource OverlayButtonStyle}"
+                    FontFamily="Microsoft YaHei UI"
+                    FontSize="11"
+                    Padding="10,3"
+                    Background="#CC2196F3"
+                    Content="↓ 回到最新"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,16,4"
+                    Click="JumpToLatestButton_Click"/>
 
+            <!-- Controls float over the text, so showing them never reflows the subtitles -->
+            <Border x:Name="ControlPanel"
+                    Grid.Row="1"
+                    Background="#CC000000"
+                    CornerRadius="6"
+                    Padding="6"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,0,4"
+                    Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal">
+                    <ComboBox x:Name="ContextComboBox"
+                              Width="100"
+                              FontSize="12"
+                              Margin="0,0,6,0"
+                              VerticalAlignment="Center"
+                              ToolTip="翻译语境"
+                              SelectionChanged="ContextComboBox_SelectionChanged"/>
+                    <Button x:Name="SwitchModeButton"
+                            Content="&#xE767;"
+                            ToolTip="切换到音效提示"
+                            Style="{StaticResource OverlayButtonStyle}"
+                            Click="SwitchModeButton_Click"
+                            Margin="0,0,6,0"/>
+                    <Button x:Name="SettingsButton"
+                            Content="&#xE713;"
+                            ToolTip="设置"
+                            Style="{StaticResource OverlayButtonStyle}"
+                            Click="SettingsButton_Click"
+                            Margin="0,0,6,0"/>
+                    <Button x:Name="ClearButton"
+                            Content="&#xE74D;"
+                            ToolTip="清空字幕"
+                            Style="{StaticResource OverlayButtonStyle}"
+                            Click="ClearButton_Click"
+                            Margin="0,0,6,0"/>
+                    <Button x:Name="CloseButton"
+                            Content="&#xE921;"
+                            ToolTip="缩小为悬浮球（双击恢复）"
+                            Style="{StaticResource OverlayButtonStyle}"
+                            Click="CloseButton_Click"
+                            Margin="0,0,6,0"/>
+                    <Button x:Name="ExitButton"
+                            Content="&#xE7E8;"
+                            ToolTip="退出软件"
+                            Style="{StaticResource OverlayButtonStyle}"
+                            Click="ExitButton_Click"/>
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 
@@ -164,13 +218,10 @@
             Cursor="Hand"
             Visibility="Collapsed"
             MouseLeftButtonDown="FloatingBlock_MouseLeftButtonDown"
-            MouseLeftButtonUp="FloatingBlock_MouseLeftButtonUp"
             MouseRightButtonUp="FloatingBlock_MouseRightButtonUp">
-        <TextBlock Text="T"
-                   FontSize="16" FontWeight="Bold"
-                   Foreground="White"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"/>
+        <Image Source="pack://application:,,,/app.ico"
+               Width="28" Height="28"
+               RenderOptions.BitmapScalingMode="HighQuality"/>
     </Border>
     </Grid>
 </Window>

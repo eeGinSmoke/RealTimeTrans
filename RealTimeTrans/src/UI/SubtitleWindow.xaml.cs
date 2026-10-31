@@ -1,46 +1,77 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using Input = System.Windows.Input;
 using Media = System.Windows.Media;
 using Controls = System.Windows.Controls;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using RealTimeTrans.Models;
+using RealTimeTrans.Pipeline;
 
 namespace RealTimeTrans.UI;
 
 /// <summary>
-/// Floating subtitle window. Displays append-style bilingual subtitles (max 5 entries),
-/// streaming interim results (italic semi-transparent), and supports drag-move,
-/// bottom-right resize, minimize-to-floating-block, click-to-copy, and pause toggle.
+/// Floating subtitle window. Each confirmed sentence gets one row that fills in as its translation
+/// streams, so rows keep speech order however translations finish. The sentence still being spoken
+/// shows below them, with settled words brighter than the words still changing. Supports drag-move,
+/// bottom-right resize, minimize-to-floating-block, click-to-copy and pause toggle.
 /// All public methods are thread-safe (dispatch to UI thread internally).
 /// </summary>
 public partial class SubtitleWindow : Window
 {
+    private const double LevelMeterWidth = 40;
+    private const double OldestRowOpacity = 0.5;
+    private const double RowOpacityStep = 0.12;
+    private const double FollowTailTolerance = 2;
+
+    // Extra rows kept while the user reads back, so old rows don't vanish under the cursor.
+    private const int ScrollbackWhileReading = 50;
+
     private readonly DispatcherTimer _hideControlTimer;
+    private readonly DispatcherTimer _geometryTimer;
+    private readonly DispatcherTimer _levelTimer;
     private double _originalFontSize = 12.0;
     private double _translatedFontSize = 16.0;
+    private int _maxEntries = 5;
+
+    // Confirmed rows, oldest first. Ids only grow, so an unknown Id at or below the last one
+    // belongs to a row that was already trimmed or cleared.
+    private readonly List<SegmentRow> _rows = new();
+    private readonly Dictionary<long, SegmentRow> _rowsById = new();
+    private long _lastSegmentId;
+    private bool _followTail = true;
 
     // Streaming interim state
     private Border? _interimEntry;
-    private TextBlock? _interimOriginal;
+    private TextBlock? _interimBlock;
+    private Run? _interimStable;
+    private Run? _interimChanging;
+    private string _lastInterim = string.Empty;
     private bool _suppressContextChanged;
 
     // Minimized state: saves window geometry before shrinking to a 40x40 floating block
     private bool _isMinimized;
     private double _savedLeft, _savedTop, _savedWidth, _savedHeight;
-    private bool _suppressSizeChanged; // Prevents SizeChanged from adjusting Top during minimize/restore
 
     // Bottom-right resize: custom drag logic because ResizeGrip doesn't work with AllowsTransparency
     private bool _isResizing;
     private System.Windows.Point _resizeStartPos;
     private double _resizeStartWidth, _resizeStartHeight;
 
+    private bool _isPlaced;
+
     public event EventHandler? SettingsRequested;
     public event EventHandler? PauseToggled;
     public event EventHandler? ExitRequested;
     public event EventHandler? SwitchModeRequested;
     public event EventHandler<string>? ContextChanged;
+
+    /// <summary>The user moved or resized the window; raised once it settles.</summary>
+    public event Action<Rect>? GeometryChanged;
+
+    /// <summary>Supplies the capture level (0 to 1) for the meter in the header.</summary>
+    public Func<float>? LevelProvider { get; set; }
 
     public SubtitleWindow()
     {
@@ -52,98 +83,165 @@ public partial class SubtitleWindow : Window
         };
         _hideControlTimer.Tick += (_, _) =>
         {
+            if (ContextComboBox.IsDropDownOpen)
+                return; // Its popup sits outside the window, so the mouse "left" while using it
+
             ControlPanel.Visibility = Visibility.Collapsed;
             _hideControlTimer.Stop();
         };
+
+        _geometryTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(500)
+        };
+        _geometryTimer.Tick += (_, _) =>
+        {
+            _geometryTimer.Stop();
+            if (!_isMinimized)
+                GeometryChanged?.Invoke(new Rect(Left, Top, Width, Height));
+        };
+
+        _levelTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(100)
+        };
+        _levelTimer.Tick += (_, _) => UpdateLevelMeter();
+        _levelTimer.Start();
     }
 
-    private void Window_Loaded(object sender, RoutedEventArgs e)
+    private void PlaceWindow(AppConfig config)
     {
-        var screenWidth = SystemParameters.PrimaryScreenWidth;
-        var screenHeight = SystemParameters.PrimaryScreenHeight;
-        Left = (screenWidth - Width) / 2;
-        Top = screenHeight - Height - 50;
+        if (config.SubtitleWidth is >= 300)
+            Width = config.SubtitleWidth.Value;
+        if (config.SubtitleHeight is >= 60)
+            Height = config.SubtitleHeight.Value;
+
+        // A saved position can point at a monitor that is no longer attached.
+        var virtualScreen = new Rect(
+            SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (config.SubtitleLeft is { } left && config.SubtitleTop is { } top &&
+            virtualScreen.IntersectsWith(new Rect(left, top, Width, Height)))
+        {
+            Left = left;
+            Top = top;
+        }
+        else
+        {
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
+            Top = SystemParameters.PrimaryScreenHeight - Height - config.SubtitleBottomMargin;
+        }
+    }
+
+    private void UpdateLevelMeter()
+    {
+        if (!IsVisible || _isMinimized)
+            return;
+
+        // Square root so quiet speech still moves the bar visibly.
+        var width = Math.Sqrt(Math.Clamp(LevelProvider?.Invoke() ?? 0f, 0f, 1f)) * LevelMeterWidth;
+        if (Math.Abs(width - LevelBar.Width) >= 1)
+            LevelBar.Width = width;
     }
 
     // --- Public API ---
 
-    public void UpdateSubtitle(TranslationResult result)
+    /// <summary>
+    /// A new pipeline is taking over. Keeps the existing rows; rows still waiting for a translation
+    /// from the previous pipeline will never get one, so they say so.
+    /// </summary>
+    public void BeginSession()
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => UpdateSubtitle(result));
+            Dispatcher.BeginInvoke(BeginSession);
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(result.OriginalText) &&
-            string.IsNullOrWhiteSpace(result.TranslatedText))
-            return;
-
-        ClearInterimEntry();
-
-        var entry = new Border
+        ClearInterim();
+        foreach (var row in _rows.Where(r => r.Segment.State == SegmentState.Translating))
         {
-            Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x22, 0, 0, 0)),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 6, 10, 6),
-            Margin = new Thickness(0, 0, 0, 4),
-            Cursor = Input.Cursors.Hand,
-            Tag = $"{result.OriginalText}\n{result.TranslatedText}",
-        };
-        entry.MouseLeftButtonDown += Entry_MouseLeftButtonDown;
-
-        var panel = new StackPanel();
-
-        var original = new TextBlock
-        {
-            Text = result.OriginalText,
-            FontSize = _originalFontSize,
-            Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xAA, 0xFF, 0xFF, 0xFF)),
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Left,
-            Margin = new Thickness(0, 0, 0, 2),
-        };
-
-        var translated = new TextBlock
-        {
-            Text = result.TranslatedText,
-            FontSize = _translatedFontSize,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Media.Brushes.White,
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Left,
-        };
-
-        panel.Children.Add(original);
-        panel.Children.Add(translated);
-        entry.Child = panel;
-
-        entry.Opacity = 0;
-        TranslationStack.Children.Add(entry);
-        entry.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)));
-
-        AutoScrollToBottom();
+            row.Update(row.Segment with { State = SegmentState.Failed, Error = "已中断" },
+                _originalFontSize, _translatedFontSize);
+        }
     }
 
-    private void Entry_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
+    public void UpdateSegment(SubtitleSegment segment)
     {
-        if (sender is Border border && border.Tag is string text)
+        if (!Dispatcher.CheckAccess())
         {
-            System.Windows.Clipboard.SetText(text);
-
-            // Flash feedback: briefly brighten the border
-            var original = border.Background;
-            border.Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x55, 0x21, 0x96, 0xF3));
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-            timer.Tick += (_, _) =>
-            {
-                border.Background = original;
-                timer.Stop();
-            };
-            timer.Start();
-
-            e.Handled = true;
+            Dispatcher.BeginInvoke(() => UpdateSegment(segment));
+            return;
         }
+
+        if (!_rowsById.TryGetValue(segment.Id, out var row))
+        {
+            if (segment.Id <= _lastSegmentId)
+                return;
+
+            _lastSegmentId = segment.Id;
+
+            // This sentence is what the interim row was showing; the row takes its place.
+            ClearInterim();
+
+            row = new SegmentRow(segment, Row_MouseLeftButtonDown);
+            _rows.Add(row);
+            _rowsById[segment.Id] = row;
+            TranslationStack.Children.Add(row.Root);
+            row.Root.Opacity = 0;
+            row.Root.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)));
+
+            TrimRows();
+        }
+
+        row.Update(segment, _originalFontSize, _translatedFontSize);
+    }
+
+    private void TrimRows()
+    {
+        var limit = _followTail ? _maxEntries : _maxEntries + ScrollbackWhileReading;
+        while (_rows.Count > limit)
+        {
+            var oldest = _rows[0];
+            _rows.RemoveAt(0);
+            _rowsById.Remove(oldest.Segment.Id);
+            TranslationStack.Children.Remove(oldest.Root);
+        }
+
+        // Older rows recede, so the eye lands on the newest one.
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            var age = _rows.Count - 1 - i;
+            _rows[i].Content.Opacity = Math.Max(OldestRowOpacity, 1.0 - age * RowOpacityStep);
+        }
+    }
+
+    private void Row_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
+    {
+        if (sender is not Border border || border.Tag is not SegmentRow row)
+            return;
+
+        try
+        {
+            System.Windows.Clipboard.SetText(row.CopyText);
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return; // Another program is holding the clipboard
+        }
+
+        // Flash feedback: briefly brighten the border
+        var original = border.Background;
+        border.Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x55, 0x21, 0x96, 0xF3));
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) =>
+        {
+            border.Background = original;
+            timer.Stop();
+        };
+        timer.Start();
+
+        e.Handled = true;
     }
 
     public void UpdateInterim(string text)
@@ -159,47 +257,84 @@ public partial class SubtitleWindow : Window
 
         if (_interimEntry == null)
         {
+            _interimStable = new Run
+            {
+                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xBB, 0xFF, 0xFF, 0xFF)),
+            };
+            _interimChanging = new Run
+            {
+                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                FontStyle = FontStyles.Italic,
+            };
+
+            _interimBlock = new TextBlock
+            {
+                FontSize = _originalFontSize,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Left,
+            };
+            _interimBlock.Inlines.Add(_interimStable);
+            _interimBlock.Inlines.Add(_interimChanging);
+
             _interimEntry = new Border
             {
                 Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x11, 0, 0, 0)),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 6, 10, 6),
                 Margin = new Thickness(0, 0, 0, 4),
+                Child = _interimBlock,
             };
 
-            _interimOriginal = new TextBlock
-            {
-                FontSize = _originalFontSize,
-                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
-                TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Left,
-                FontStyle = FontStyles.Italic,
-            };
-
-            _interimEntry.Child = _interimOriginal;
             TranslationStack.Children.Add(_interimEntry);
         }
 
-        _interimOriginal!.Text = text;
-        AutoScrollToBottom();
+        var stable = InterimText.StablePrefixLength(_lastInterim, text);
+        _interimStable!.Text = text[..stable];
+        _interimChanging!.Text = text[stable..];
+        _lastInterim = text;
     }
 
-    private void AutoScrollToBottom()
+    public void ClearInterim()
     {
-        var scroller = TranslationScroller;
-        var isNearBottom = scroller.VerticalOffset >= scroller.ScrollableHeight - 50;
-        if (isNearBottom || scroller.ScrollableHeight <= 0)
-            scroller.ScrollToEnd();
-    }
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(ClearInterim);
+            return;
+        }
 
-    private void ClearInterimEntry()
-    {
         if (_interimEntry != null)
         {
             TranslationStack.Children.Remove(_interimEntry);
             _interimEntry = null;
-            _interimOriginal = null;
+            _interimBlock = null;
+            _interimStable = null;
+            _interimChanging = null;
         }
+        _lastInterim = string.Empty;
+    }
+
+    private void TranslationScroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        var scroller = TranslationScroller;
+        if (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0)
+        {
+            // The user scrolled. Follow new rows only while at the bottom.
+            _followTail = scroller.VerticalOffset >= scroller.ScrollableHeight - FollowTailTolerance;
+            if (_followTail)
+                TrimRows();
+        }
+        else if (_followTail)
+        {
+            scroller.ScrollToEnd();
+        }
+
+        JumpToLatestButton.Visibility = _followTail ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void JumpToLatestButton_Click(object sender, RoutedEventArgs e)
+    {
+        _followTail = true;
+        TranslationScroller.ScrollToEnd();
     }
 
     public void ClearSubtitle()
@@ -210,18 +345,34 @@ public partial class SubtitleWindow : Window
             return;
         }
 
+        ClearInterim();
+        _rows.Clear();
+        _rowsById.Clear();
         TranslationStack.Children.Clear();
+        _followTail = true;
+        JumpToLatestButton.Visibility = Visibility.Collapsed;
     }
 
-    public void ShowStatus(string message)
+    public void SetStatus(PipelineStatus status)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => ShowStatus(message));
+            Dispatcher.BeginInvoke(() => SetStatus(status));
             return;
         }
 
-        StatusText.Text = message;
+        StatusDot.Fill = new Media.SolidColorBrush(status.State switch
+        {
+            PipelineState.Listening => Media.Color.FromRgb(0x4C, 0xAF, 0x50),
+            PipelineState.Recognizing or PipelineState.Translating => Media.Color.FromRgb(0x21, 0x96, 0xF3),
+            PipelineState.Reconnecting => Media.Color.FromRgb(0xFF, 0xB3, 0x00),
+            PipelineState.Error => Media.Color.FromRgb(0xE5, 0x39, 0x35),
+            _ => Media.Color.FromRgb(0x9E, 0x9E, 0x9E),
+        });
+
+        StatusText.Text = status.Message;
+        StatusText.ToolTip = string.IsNullOrEmpty(status.Message) ? null : status.Message;
+        PauseToggleButton.Content = status.State == PipelineState.Paused ? "" : "";
     }
 
     public void ShowProvider(string sttName, string llmName, string? contextName = null)
@@ -279,12 +430,6 @@ public partial class SubtitleWindow : Window
         ContextChanged?.Invoke(this, name);
     }
 
-    public void SetPaused(bool paused)
-    {
-        PauseToggleButton.Content = paused ? "▶" : "⏸";
-        StatusText.Text = paused ? "PAUSED" : string.Empty;
-    }
-
     public void ApplyConfig(AppConfig config)
     {
         if (!Dispatcher.CheckAccess())
@@ -295,6 +440,7 @@ public partial class SubtitleWindow : Window
 
         _originalFontSize = config.OriginalFontSize;
         _translatedFontSize = config.TranslatedFontSize;
+        _maxEntries = Math.Max(1, config.SubtitleMaxEntries);
         Opacity = config.SubtitleOpacity;
 
         // Apply background color
@@ -310,28 +456,17 @@ public partial class SubtitleWindow : Window
         }
         catch { }
 
-        // Update existing entries' font sizes
-        foreach (var child in TranslationStack.Children)
-        {
-            if (child is Border border && border.Child is StackPanel panel)
-            {
-                foreach (var elem in panel.Children)
-                {
-                    if (elem is TextBlock tb)
-                    {
-                        if (tb.FontWeight == FontWeights.SemiBold)
-                            tb.FontSize = _translatedFontSize;
-                        else
-                            tb.FontSize = _originalFontSize;
-                    }
-                }
-            }
-        }
+        foreach (var row in _rows)
+            row.Update(row.Segment, _originalFontSize, _translatedFontSize);
+        if (_interimBlock != null)
+            _interimBlock.FontSize = _originalFontSize;
+        TrimRows();
 
-        if (!_isMinimized)
+        // Only the first time: later config changes keep wherever the user put the window.
+        if (!_isPlaced)
         {
-            var screenHeight = SystemParameters.PrimaryScreenHeight;
-            Top = screenHeight - Height - config.SubtitleBottomMargin;
+            _isPlaced = true;
+            PlaceWindow(config);
         }
     }
 
@@ -340,7 +475,6 @@ public partial class SubtitleWindow : Window
     private void Minimize()
     {
         _isMinimized = true;
-        _suppressSizeChanged = true;
 
         _savedLeft = Left;
         _savedTop = Top;
@@ -348,6 +482,7 @@ public partial class SubtitleWindow : Window
         _savedHeight = Height;
 
         AnimatedBorder.Visibility = Visibility.Collapsed;
+        ResizeHandle.Visibility = Visibility.Collapsed;
         FloatingBlock.Visibility = Visibility.Visible;
 
         var blockSize = 40;
@@ -357,17 +492,13 @@ public partial class SubtitleWindow : Window
         MinHeight = blockSize;
         Width = blockSize;
         Height = blockSize;
-
-        _suppressSizeChanged = false;
     }
 
     private void Restore()
     {
-        _isMinimized = false;
-        _suppressSizeChanged = true;
-
         FloatingBlock.Visibility = Visibility.Collapsed;
         AnimatedBorder.Visibility = Visibility.Visible;
+        ResizeHandle.Visibility = Visibility.Visible;
 
         MinWidth = 300;
         MinHeight = 60;
@@ -376,7 +507,7 @@ public partial class SubtitleWindow : Window
         Left = _savedLeft;
         Top = _savedTop;
 
-        _suppressSizeChanged = false;
+        _isMinimized = false;
     }
 
     // --- Mouse interaction (hover effects) ---
@@ -386,13 +517,14 @@ public partial class SubtitleWindow : Window
         DragMove();
     }
 
-    private void TranslationScroller_MouseEnter(object sender, Input.MouseEventArgs e)
+    private void Window_MouseEnter(object sender, Input.MouseEventArgs e)
     {
-        ControlPanel.Visibility = Visibility.Visible;
         _hideControlTimer.Stop();
+        if (!_isMinimized)
+            ControlPanel.Visibility = Visibility.Visible;
     }
 
-    private void TranslationScroller_MouseLeave(object sender, Input.MouseEventArgs e)
+    private void Window_MouseLeave(object sender, Input.MouseEventArgs e)
     {
         _hideControlTimer.Start();
     }
@@ -410,10 +542,6 @@ public partial class SubtitleWindow : Window
 
         DragMove();
         e.Handled = true;
-    }
-
-    private void FloatingBlock_MouseLeftButtonUp(object sender, Input.MouseButtonEventArgs e)
-    {
     }
 
     private void FloatingBlock_MouseRightButtonUp(object sender, Input.MouseButtonEventArgs e)
@@ -439,13 +567,10 @@ public partial class SubtitleWindow : Window
         base.OnMouseMove(e);
         if (!_isResizing) return;
 
+        // The top-left corner stays put during a resize, so window-relative positions are stable.
         var pos = e.GetPosition(this);
-        var dx = pos.X - _resizeStartPos.X;
-        var dy = pos.Y - _resizeStartPos.Y;
-
-        // 0.6x sensitivity to reduce jitter on transparent window edges
-        Width = Math.Max(MinWidth, _resizeStartWidth + dx * 0.6);
-        Height = Math.Max(MinHeight, _resizeStartHeight + dy * 0.6);
+        Width = Math.Max(MinWidth, _resizeStartWidth + pos.X - _resizeStartPos.X);
+        Height = Math.Max(MinHeight, _resizeStartHeight + pos.Y - _resizeStartPos.Y);
     }
 
     protected override void OnMouseLeftButtonUp(Input.MouseButtonEventArgs e)
@@ -459,15 +584,19 @@ public partial class SubtitleWindow : Window
         }
     }
 
-    // --- Size changed ---
+    // --- Geometry persistence ---
 
-    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void Window_LocationChanged(object? sender, EventArgs e) => ScheduleGeometrySave();
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => ScheduleGeometrySave();
+
+    private void ScheduleGeometrySave()
     {
-        if (_suppressSizeChanged) return;
-        if (e.PreviousSize.Height > 0)
-        {
-            Top += e.PreviousSize.Height - e.NewSize.Height;
-        }
+        if (_isMinimized || !IsLoaded)
+            return;
+
+        _geometryTimer.Stop();
+        _geometryTimer.Start();
     }
 
     // --- Button handlers ---
@@ -502,4 +631,95 @@ public partial class SubtitleWindow : Window
         ExitRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        _hideControlTimer.Stop();
+        _geometryTimer.Stop();
+        _levelTimer.Stop();
+        base.OnClosed(e);
+    }
+
+    /// <summary>One sentence: the original above its translation, which changes with the segment's state.</summary>
+    private sealed class SegmentRow
+    {
+        private static readonly Media.Brush OriginalBrush = Frozen(0xAA, 0xFF, 0xFF, 0xFF);
+        private static readonly Media.Brush PendingBrush = Frozen(0x66, 0xFF, 0xFF, 0xFF);
+        private static readonly Media.Brush FailedBrush = Frozen(0xFF, 0xFF, 0xB7, 0x4D);
+
+        private readonly TextBlock _original;
+        private readonly TextBlock _translated;
+
+        public Border Root { get; }
+        public StackPanel Content { get; }
+        public SubtitleSegment Segment { get; private set; }
+
+        public string CopyText => string.IsNullOrEmpty(Segment.Translated)
+            ? Segment.Original
+            : $"{Segment.Original}\n{Segment.Translated}";
+
+        public SegmentRow(SubtitleSegment segment, Input.MouseButtonEventHandler onClick)
+        {
+            Segment = segment;
+
+            _original = new TextBlock
+            {
+                Text = segment.Original,
+                Foreground = OriginalBrush,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 2),
+            };
+            _translated = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Left,
+            };
+
+            Content = new StackPanel();
+            Content.Children.Add(_original);
+            Content.Children.Add(_translated);
+
+            Root = new Border
+            {
+                Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x22, 0, 0, 0)),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 0, 4),
+                Cursor = Input.Cursors.Hand,
+                Tag = this,
+                Child = Content,
+            };
+            Root.MouseLeftButtonDown += onClick;
+        }
+
+        public void Update(SubtitleSegment segment, double originalFontSize, double translatedFontSize)
+        {
+            Segment = segment;
+            _original.FontSize = originalFontSize;
+
+            if (segment.State == SegmentState.Failed)
+            {
+                _translated.Text = $"翻译失败: {segment.Error}";
+                _translated.ToolTip = segment.Error;
+                _translated.Foreground = FailedBrush;
+                _translated.FontWeight = FontWeights.Normal;
+                _translated.FontSize = originalFontSize;
+                return;
+            }
+
+            var isWaiting = segment.Translated.Length == 0;
+            _translated.Text = isWaiting ? "..." : segment.Translated;
+            _translated.ToolTip = null;
+            _translated.Foreground = isWaiting ? PendingBrush : Media.Brushes.White;
+            _translated.FontWeight = FontWeights.SemiBold;
+            _translated.FontSize = translatedFontSize;
+        }
+
+        private static Media.Brush Frozen(byte a, byte r, byte g, byte b)
+        {
+            var brush = new Media.SolidColorBrush(Media.Color.FromArgb(a, r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+    }
 }

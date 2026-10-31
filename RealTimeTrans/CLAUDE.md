@@ -43,8 +43,9 @@ RealTimeTrans/src/
 ├── app.ico                     # 应用图标（蓝色 T 字）
 ├── Audio/
 │   ├── AudioBuffer.cs          # 线程安全环形缓冲区，支持重叠切片 + TryReadAvailable (流式)
-│   ├── AudioCapture.cs         # WASAPI Loopback 捕获，32bit float→16kHz PCM16 转换，实现 IAudioSource
-│   └── IAudioSource.cs         # 音频源抽象接口 (Start/Stop/IsCapturing/Dispose)
+│   ├── AudioCapture.cs         # WASAPI Loopback 捕获，32bit float→16kHz PCM16 转换，跟随默认设备自动恢复
+│   ├── DefaultRenderDeviceWatcher.cs # 默认输出设备切换通知
+│   └── IAudioSource.cs         # 音频源抽象接口 (Start/Stop/IsCapturing/CurrentLevel/Notice)
 ├── STT/
 │   ├── ISttService.cs          # 批处理 STT 接口
 │   ├── IStreamingSttService.cs # 流式 STT 接口 + SttResult record
@@ -56,11 +57,12 @@ RealTimeTrans/src/
 │   ├── ITranslatorService.cs   # 翻译接口
 │   └── LlmTranslatorService.cs # OpenAI Chat Completions 兼容 API，SSE 流式输出，动态语言 prompt
 ├── Pipeline/
-│   └── TranslationPipeline.cs  # 核心管线，支持批处理和流式两种模式
+│   ├── TranslationPipeline.cs  # 核心管线，支持批处理和流式两种模式
+│   └── InterimText.cs          # 计算实时文字里已稳定的前缀
 ├── Models/
 │   ├── AppConfig.cs            # 配置模型 (JSON 序列化)，含 SourceLangCode/SourceLang/TargetLang
 │   ├── AudioChunk.cs           # 音频切片数据
-│   └── TranslationResult.cs    # 翻译结果
+│   └── SubtitleSegment.cs      # 一句字幕的状态，以及管线状态
 ├── Services/
 │   └── ConfigService.cs        # config.json 读写
 ├── SoundCaptions/
@@ -120,8 +122,8 @@ AudioCapture (WASAPI Loopback 系统音频)
   → TranslationPipeline.CaptureLoop (静音检测，阈值 0.005)
   → Channel<AudioChunk>
   → ISttService.TranscribeAsync (本地 Whisper 或云端 API，每次发完整 WAV)
-  → ITranslatorService.TranslateAsync (LLM Chat Completions API, SSE 流式)
-  → SubtitleWindow.UpdateSubtitle (追加式双语字幕，最多保留5条)
+  → StartSegment (识别完马上占位) → TranslateSegmentAsync (SSE 流式，逐步更新同一行)
+  → SubtitleWindow.UpdateSegment
 ```
 
 ### 流式模式 (Deepgram / Vosk)
@@ -132,8 +134,14 @@ AudioCapture (WASAPI Loopback 系统音频)
   → StreamingCaptureLoop (每100ms读取200ms数据 = 6400 bytes)
   → IStreamingSttService.SendAudioAsync (持续推流)
   → ResultReceived 事件
-     ├─ IsFinal=false → InterimReady → SubtitleWindow.UpdateInterim (斜体半透明)
-     └─ IsFinal=true  → ITranslatorService.TranslateAsync (SSE 流式) → TranslationReady → SubtitleWindow.UpdateSubtitle
+     ├─ IsFinal=false → InterimReady → SubtitleWindow.UpdateInterim (已稳定的词较亮，还在变的词斜体半透明)
+     └─ IsFinal=true  → StartSegment (立刻占位) → TranslateSegmentAsync (最多 2 句并发) → SegmentChanged → SubtitleWindow.UpdateSegment
+```
+
+每句字幕是一个 `SubtitleSegment`，从 STT 定稿起就有固定 Id，状态从 `Translating` 到 `Done` 或 `Failed`。界面按 Id 更新自己那一行，所以翻译并发、乱序完成都不会打乱字幕顺序。翻译失败只标记那一行，不弹托盘通知。
+
+```
+管线状态 PipelineStatus (优先级从高到低)：Error > Paused > Starting > Reconnecting > Translating > Recognizing > Listening
 ```
 
 ## STT 接口
@@ -152,15 +160,17 @@ public interface IStreamingSttService : IDisposable
     Task StartAsync(CancellationToken ct);
     Task SendAudioAsync(byte[] pcmData, CancellationToken ct);
     event Action<SttResult> ResultReceived;
+    event Action<SttConnectionStatus> ConnectionChanged; // 断线/恢复，Vosk 不会触发
     Task StopAsync();
 }
 
 public record SttResult(string Text, bool IsFinal);
+public record SttConnectionStatus(bool IsConnected, string? Detail = null);
 ```
 
 ## 翻译服务
 
-`LlmTranslatorService`：OpenAI Chat Completions 兼容 API，使用 SSE 流式输出（`stream: true`），逐 token 解析 `data:` 行中的 `delta.content`。
+`LlmTranslatorService`：OpenAI Chat Completions 兼容 API，使用 SSE 流式输出（`stream: true`），逐 token 解析 `data:` 行中的 `delta.content`，并通过 `onPartial` 回调报告已收到的全文。Pipeline 把这些更新限制在每 50ms 最多一次。
 
 System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Output ONLY the translation, no explanations. Keep proper nouns, numbers, and technical terms as-is."`
 
@@ -170,17 +180,17 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 
 ### SubtitleWindow（字幕悬浮窗）
 
-- 连续字幕（追加式，最多5条），双字体大小（原文/译文独立字号）
-- 流式 interim：斜体半透明样式，final 到达后清除
+- 每句一行，定稿后立刻出现，译文逐字填入；失败时该行显示原因，不影响其他行
+- 条数可配置（`SubtitleMaxEntries`，默认 5），旧行逐渐变淡；用户往上翻时暂不裁剪，显示“回到最新”按钮
+- 双字体大小（原文/译文独立字号）
 - 拖拽移动：`AnimatedBorder.MouseLeftButtonDown` → `DragMove()`
-- 缩放：右下角 Border 热区拖拽 + 缩放手柄图标（三条半透明白色斜线），0.6x 灵敏度
-- 最小化模式：Close 按钮 → 缩小为蓝色圆形悬浮块（40x40），双击恢复，右键彻底隐藏
-- 控制面板：鼠标悬停时显示 Settings/Close/Clear/Exit 按钮（2秒后自动隐藏）
+- 缩放：右下角 Border 热区拖拽，1:1 跟手
+- 位置和大小自动保存（`SubtitleLeft/Top/Width/Height`），保存设置时窗口和字幕都保留
+- 最小化模式：缩小为圆形悬浮块（40x40），双击恢复，右键彻底隐藏
+- 控制面板：鼠标在窗口上时浮在字幕上方显示，不改变字幕布局；离开 2 秒后隐藏
 - **点击复制**：点击字幕条目复制原文+译文到剪贴板，蓝色闪烁反馈（400ms）
-- 暂停按钮：左上角常驻，切换暂停/继续
-- 状态角标：顶部居中显示 STT 提供商 · LLM 模型名
+- 顶栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
 - 背景颜色：可配置颜色（5种预设）和透明度
-- 按钮：Settings（打开设置）、Close（最小化）、Clear（清空字幕）、Exit（退出软件）
 
 ### SettingsWindow（设置页面）
 
@@ -203,9 +213,13 @@ TabControl 四个标签页：
 - 右键菜单：显示/隐藏字幕、暂停、设置、退出
 - `ShowNotification` 已做跨线程调度（`Dispatcher.BeginInvoke`），有 `_disposed` 防护
 
-## 流式 STT 启动预热
+## 流式 STT 稳定性
 
-Pipeline 开始流式捕获后有 3 秒预热期（`WarmupPeriod`），忽略所有 STT 结果。原因：Vosk 启动时常从底噪中幻觉出 "the" 等常见单词。
+- **启动预热**：只有 Vosk 有 3 秒预热（`StreamingWarmup`），因为它启动时常从底噪中幻觉出 "the" 等常见单词。Deepgram 不预热，避免吞掉开头。
+- **Deepgram 保活**：Deepgram 约 10 秒收不到数据就断开，而系统静音时 WASAPI Loopback 不产生数据，所以空闲超过 4 秒发送 KeepAlive。
+- **Deepgram 重连**：断线后按 1 秒起、最长 30 秒的退避自动重连，状态灯变黄。首次连接失败直接报错，不重试（多半是 Key 错了）。
+- **暂停**：捕获循环持续清空缓冲区，恢复后不会补播暂停期间的音频。
+- **音频设备**：默认输出设备切换或消失时，`AudioCapture` 自动重开捕获，失败每 2 秒重试。
 
 ## 并发安全
 
@@ -214,7 +228,7 @@ Pipeline 开始流式捕获后有 3 秒预热期（`WarmupPeriod`），忽略所
 - `ShowSettings`/`ToggleSubtitle`/`TogglePause`：检查 `_isExiting`/`_isRestarting`，避免退出/重启过程中操作已释放对象
 - `TranslationPipeline.StopAsync`：`_stopped` 防双重调用
 - `TranslationPipeline.Dispose`：`_disposed` 防双重释放，所有 dispose 包裹 try-catch
-- `OnStreamingResult`：fire-and-forget Task 内检查 `_stopped`，避免 pipeline 停止后仍触发事件
+- `TranslateSegmentAsync`：检查 `_stopped`，避免 pipeline 停止后仍触发事件；管线重启时窗口的 `BeginSession` 把未完成的行标为“已中断”
 
 ## 关键设计决策
 

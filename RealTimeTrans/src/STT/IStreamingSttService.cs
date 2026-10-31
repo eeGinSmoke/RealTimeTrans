@@ -23,6 +23,11 @@ public interface IStreamingSttService : IDisposable
     event Action<SttResult> ResultReceived;
 
     /// <summary>
+    /// Fires when a connection drops or comes back. Services with no connection never raise it.
+    /// </summary>
+    event Action<SttConnectionStatus> ConnectionChanged;
+
+    /// <summary>
     /// Gracefully close the connection and flush any pending results.
     /// </summary>
     Task StopAsync();
@@ -31,3 +36,7 @@ public interface IStreamingSttService : IDisposable
 /// <param name="Text">Recognized text.</param>
 /// <param name="IsFinal">True if this is a confirmed final result; false for interim/partial.</param>
 public record SttResult(string Text, bool IsFinal);
+
+/// <param name="IsConnected">False while the service is trying to reconnect.</param>
+/// <param name="Detail">Why the connection dropped, when known.</param>
+public record SttConnectionStatus(bool IsConnected, string? Detail = null);

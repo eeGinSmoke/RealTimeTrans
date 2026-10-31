@@ -9,7 +9,8 @@ public interface ITranslatorService
     /// <summary>
     /// Translate text from sourceLang to targetLang.
     /// </summary>
-    Task<string> TranslateAsync(string text, string sourceLang, string targetLang, string? contextSnippet, CancellationToken ct);
+    /// <param name="onPartial">Called with the full text so far each time more of the translation arrives.</param>
+    Task<string> TranslateAsync(string text, string sourceLang, string targetLang, string? contextSnippet, CancellationToken ct, Action<string>? onPartial = null);
 
     /// <summary>
     /// Verify the translation service is reachable and configured correctly.

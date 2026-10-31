@@ -42,6 +42,13 @@ public class AppConfig
     public string SubtitleBgColor { get; set; } = "#000000";
     public double SubtitleBgOpacity { get; set; } = 0.67;
     public double SubtitleBottomMargin { get; set; } = 50.0;
+    public int SubtitleMaxEntries { get; set; } = 5;
+
+    // Saved subtitle window geometry; null means the default position above the taskbar.
+    public double? SubtitleLeft { get; set; }
+    public double? SubtitleTop { get; set; }
+    public double? SubtitleWidth { get; set; }
+    public double? SubtitleHeight { get; set; }
 
     public List<TranslationContext> TranslationContexts { get; set; } = new();
     public string ActiveContext { get; set; } = "General";

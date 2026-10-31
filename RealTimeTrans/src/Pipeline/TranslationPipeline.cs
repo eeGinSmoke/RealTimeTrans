@@ -13,8 +13,12 @@ namespace RealTimeTrans.Pipeline;
 /// - Batch: extracts fixed-duration chunks from AudioBuffer, sends to ISttService, then translates.
 /// - Streaming: continuously pushes small audio pieces to IStreamingSttService, translates final results.
 ///
-/// Concurrency safety: _stopped prevents double-stop; fire-and-forget tasks check _stopped
-/// before accessing services; events fire from background threads (UI must use Dispatcher).
+/// A sentence becomes a <see cref="SubtitleSegment"/> as soon as STT confirms it, before translation
+/// starts, and every later update carries the same Id. Translations may run concurrently and finish
+/// in any order without disturbing the display order.
+///
+/// Concurrency safety: _stopped prevents double-stop; background translation tasks check _stopped
+/// before emitting; events fire from background threads (UI must use Dispatcher).
 /// </summary>
 public class TranslationPipeline : IDisposable
 {
@@ -33,10 +37,11 @@ public class TranslationPipeline : IDisposable
     private IStreamingSttService? _streamingSttService;
     private ITranslatorService? _translatorService;
 
-    public event Action<TranslationResult>? TranslationReady;
+    public event Action<SubtitleSegment>? SegmentChanged;
     public event Action<string>? InterimReady;
+    public event Action? InterimCleared;
     public event Action<string>? ErrorOccurred;
-    public event Action<string>? StatusChanged;
+    public event Action<PipelineStatus>? StatusChanged;
 
     public double ChunkDurationSeconds { get; set; } = 5.0;
     public double SilenceThreshold { get; set; } = 0.005;
@@ -45,17 +50,38 @@ public class TranslationPipeline : IDisposable
     private const int StreamingChunkBytes = 6400;
     private const int StreamingReadIntervalMs = 100;
 
+    // Partial translations can arrive per token; the display doesn't need them faster than this.
+    private const long PartialUpdateIntervalMs = 50;
+    private const int MaxConcurrentTranslations = 2;
+
     public string SourceLang { get; set; } = "English";
     public string TargetLang { get; set; } = "Chinese";
     public string? TranslationContext { get; set; }
 
-    private bool _isPaused;
+    /// <summary>Streaming results are ignored for this long after connecting.</summary>
+    public TimeSpan StreamingWarmup { get; set; } = TimeSpan.Zero;
+
+    public TimeSpan TranslationTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    private volatile bool _isPaused;
     private string _lastTranslatedText = string.Empty;
+    private readonly object _dedupeLock = new();
     private readonly bool _isStreaming;
     private DateTime _streamStartTime;
-    // Vosk often hallucinates common words (e.g. "the") from background noise on startup.
-    // Skip all results during this warmup window.
-    private static readonly TimeSpan WarmupPeriod = TimeSpan.FromSeconds(3);
+    private readonly SemaphoreSlim _translationGate = new(MaxConcurrentTranslations);
+
+    // Ids are unique across pipelines, because the subtitle window outlives a pipeline restart.
+    private static long s_lastSegmentId;
+
+    // Status inputs. PublishStatus derives the one state to show from these.
+    private readonly object _statusLock = new();
+    private PipelineStatus? _lastStatus;
+    private string? _fatalError;
+    private bool _isStarting = true;
+    private string? _disconnectedDetail;
+    private bool _isDisconnected;
+    private int _activeTranslations;
+    private bool _isRecognizing;
 
     // Batch mode constructor
     public TranslationPipeline(
@@ -103,32 +129,31 @@ public class TranslationPipeline : IDisposable
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _translatorService = _translatorFactory();
 
-        StatusChanged?.Invoke("正在初始化音频捕获...");
+        PublishStatus();
 
         try
         {
             _audioCapture.Start();
-            StatusChanged?.Invoke("音频捕获已启动，等待系统音频...");
         }
         catch (Exception ex)
         {
-            ErrorOccurred?.Invoke($"音频捕获启动失败: {ex.Message}");
+            FailStartup($"音频捕获启动失败: {ex.Message}");
             return;
         }
 
         if (_isStreaming)
         {
-            _streamingSttService = _streamingSttFactory!();
-            _streamingSttService.ResultReceived += OnStreamingResult;
-
             try
             {
+                _streamingSttService = _streamingSttFactory!();
+                _streamingSttService.ResultReceived += OnStreamingResult;
+                _streamingSttService.ConnectionChanged += OnConnectionChanged;
+
                 await _streamingSttService.StartAsync(_cts.Token);
-                StatusChanged?.Invoke("流式 STT 已连接");
             }
             catch (Exception ex)
             {
-                ErrorOccurred?.Invoke($"流式 STT 连接失败: {ex.Message}");
+                FailStartup($"流式 STT 连接失败: {ex.Message}");
                 return;
             }
 
@@ -142,10 +167,22 @@ public class TranslationPipeline : IDisposable
             _sttTask = Task.Run(() => SttTranslateLoopAsync(_cts.Token), _cts.Token);
         }
 
-        await Task.CompletedTask;
+        lock (_statusLock) _isStarting = false;
+        PublishStatus();
     }
 
-    private bool _stopped; // Prevents double-stop and signals fire-and-forget tasks to abort
+    private void FailStartup(string message)
+    {
+        lock (_statusLock)
+        {
+            _isStarting = false;
+            _fatalError = message;
+        }
+        PublishStatus();
+        ErrorOccurred?.Invoke(message);
+    }
+
+    private volatile bool _stopped; // Prevents double-stop and signals background tasks to abort
 
     public async Task StopAsync()
     {
@@ -172,9 +209,67 @@ public class TranslationPipeline : IDisposable
         _audioBuffer.Clear();
     }
 
-    public void Pause() => _isPaused = true;
-    public void Resume() => _isPaused = false;
+    public void Pause()
+    {
+        _isPaused = true;
+        InterimCleared?.Invoke();
+        PublishStatus();
+    }
+
+    public void Resume()
+    {
+        _isPaused = false;
+        PublishStatus();
+    }
+
     public bool IsPaused => _isPaused;
+
+    // --- Status ---
+
+    private void PublishStatus()
+    {
+        PipelineStatus status;
+        lock (_statusLock)
+        {
+            status = ComputeStatus();
+            if (status == _lastStatus)
+                return;
+            _lastStatus = status;
+        }
+        StatusChanged?.Invoke(status);
+    }
+
+    private PipelineStatus ComputeStatus()
+    {
+        if (_fatalError != null)
+            return new PipelineStatus(PipelineState.Error, _fatalError);
+        if (_isPaused)
+            return new PipelineStatus(PipelineState.Paused, "已暂停");
+        if (_isStarting)
+            return new PipelineStatus(PipelineState.Starting, "正在启动...");
+        if (_isDisconnected)
+        {
+            var detail = string.IsNullOrWhiteSpace(_disconnectedDetail) ? string.Empty : $": {_disconnectedDetail}";
+            return new PipelineStatus(PipelineState.Reconnecting, $"连接断开，正在重连{detail}");
+        }
+        if (_activeTranslations > 0)
+            return new PipelineStatus(PipelineState.Translating, "翻译中...");
+        if (_isRecognizing)
+            return new PipelineStatus(PipelineState.Recognizing, "识别中...");
+        return new PipelineStatus(PipelineState.Listening, string.Empty);
+    }
+
+    private void OnConnectionChanged(SttConnectionStatus status)
+    {
+        if (_stopped) return;
+
+        lock (_statusLock)
+        {
+            _isDisconnected = !status.IsConnected;
+            _disconnectedDetail = status.Detail;
+        }
+        PublishStatus();
+    }
 
     // --- Batch mode capture loop (existing) ---
 
@@ -184,7 +279,11 @@ public class TranslationPipeline : IDisposable
         {
             try
             {
-                if (!_isPaused && _audioBuffer.HasEnoughData(ChunkDurationSeconds))
+                if (_isPaused)
+                {
+                    _audioBuffer.Clear(); // Audio from a pause must not play back as stale subtitles
+                }
+                else if (_audioBuffer.HasEnoughData(ChunkDurationSeconds))
                 {
                     var chunk = _audioBuffer.TryExtractChunk(ChunkDurationSeconds);
                     if (chunk != null && !IsSilent(chunk))
@@ -212,7 +311,11 @@ public class TranslationPipeline : IDisposable
         {
             try
             {
-                if (!_isPaused)
+                if (_isPaused)
+                {
+                    _audioBuffer.Clear(); // Audio from a pause must not play back as stale subtitles
+                }
+                else
                 {
                     var data = _audioBuffer.TryReadAvailable(StreamingChunkBytes);
                     if (data != null && data.Length > 0)
@@ -236,11 +339,10 @@ public class TranslationPipeline : IDisposable
 
     private void OnStreamingResult(SttResult result)
     {
-        if (_stopped || string.IsNullOrWhiteSpace(result.Text))
+        if (_stopped || _isPaused || string.IsNullOrWhiteSpace(result.Text))
             return;
 
-        // Skip results during warmup period to avoid noise hallucinations
-        if (DateTime.UtcNow - _streamStartTime < WarmupPeriod)
+        if (DateTime.UtcNow - _streamStartTime < StreamingWarmup)
             return;
 
         if (!result.IsFinal)
@@ -249,40 +351,107 @@ public class TranslationPipeline : IDisposable
             return;
         }
 
-        // Final result — translate
-        _ = Task.Run(async () =>
+        if (!TryClaimNewText(result.Text))
         {
-            try
-            {
-                if (_stopped || _translatorService == null) return;
+            // The final won't get a row of its own, but its partial is finished either way.
+            InterimCleared?.Invoke();
+            return;
+        }
 
-                // Skip duplicate text
-                if (result.Text.Trim() == _lastTranslatedText.Trim()) return;
-                _lastTranslatedText = result.Text;
+        // Emit the row here, in arrival order, before any translation work can reorder things.
+        var segment = StartSegment(result.Text);
+        _ = Task.Run(() => TranslateSegmentAsync(segment));
+    }
 
-                StatusChanged?.Invoke("翻译中...");
+    private bool TryClaimNewText(string text)
+    {
+        var trimmed = text.Trim();
+        lock (_dedupeLock)
+        {
+            if (trimmed == _lastTranslatedText)
+                return false;
+            _lastTranslatedText = trimmed;
+            return true;
+        }
+    }
 
-                using var chunkCts = CancellationTokenSource.CreateLinkedTokenSource(_cts?.Token ?? CancellationToken.None);
-                chunkCts.CancelAfter(TimeSpan.FromSeconds(30));
+    private SubtitleSegment StartSegment(string original)
+    {
+        var segment = new SubtitleSegment(
+            Interlocked.Increment(ref s_lastSegmentId), original, string.Empty, SegmentState.Translating);
 
-                var translated = await _translatorService.TranslateAsync(
-                    result.Text, SourceLang, TargetLang, TranslationContext, chunkCts.Token);
+        lock (_statusLock) _activeTranslations++;
+        SegmentChanged?.Invoke(segment);
+        PublishStatus();
+        return segment;
+    }
 
-                StatusChanged?.Invoke(string.Empty);
+    /// <summary>
+    /// Translates one segment and reports the outcome on the segment itself. Never throws:
+    /// one failed sentence must not stop the sentences after it.
+    /// </summary>
+    private async Task TranslateSegmentAsync(SubtitleSegment segment)
+    {
+        var lifetime = _cts?.Token ?? CancellationToken.None;
+        var gateEntered = false;
 
-                TranslationReady?.Invoke(new TranslationResult
+        try
+        {
+            await _translationGate.WaitAsync(lifetime);
+            gateEntered = true;
+
+            if (_stopped || _translatorService == null)
+                return;
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+            timeout.CancelAfter(TranslationTimeout);
+
+            long lastPartialTick = 0;
+            var translated = await _translatorService.TranslateAsync(
+                segment.Original, SourceLang, TargetLang, TranslationContext, timeout.Token,
+                partial =>
                 {
-                    OriginalText = result.Text,
-                    TranslatedText = translated,
-                    Timestamp = DateTime.UtcNow
+                    var now = Environment.TickCount64;
+                    if (_stopped || now - lastPartialTick < PartialUpdateIntervalMs)
+                        return;
+                    lastPartialTick = now;
+                    SegmentChanged?.Invoke(segment with { Translated = partial });
                 });
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"Streaming translate error: {ex}");
-                ErrorOccurred?.Invoke($"翻译错误: {ex.Message}");
-            }
-        });
+
+            if (_stopped)
+                return;
+
+            SegmentChanged?.Invoke(string.IsNullOrWhiteSpace(translated)
+                ? segment with { State = SegmentState.Failed, Error = "翻译结果为空" }
+                : segment with { Translated = translated, State = SegmentState.Done });
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            // Shutting down. The window marks unfinished rows when the next session begins.
+        }
+        catch (OperationCanceledException)
+        {
+            EmitFailure(segment, "翻译超时");
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Translate error: {ex}");
+            EmitFailure(segment, ex.Message);
+        }
+        finally
+        {
+            if (gateEntered)
+                _translationGate.Release();
+
+            lock (_statusLock) _activeTranslations--;
+            PublishStatus();
+        }
+    }
+
+    private void EmitFailure(SubtitleSegment segment, string error)
+    {
+        if (!_stopped)
+            SegmentChanged?.Invoke(segment with { State = SegmentState.Failed, Error = error });
     }
 
     // --- Batch mode STT+translate loop ---
@@ -293,34 +462,27 @@ public class TranslationPipeline : IDisposable
         {
             try
             {
-                if (_sttService == null || _translatorService == null) continue;
+                if (_sttService == null) continue;
 
-                StatusChanged?.Invoke("识别中...");
+                SetRecognizing(true);
 
-                // Per-chunk timeout to prevent hangs
-                using var chunkCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                chunkCts.CancelAfter(TimeSpan.FromSeconds(30));
-
-                var text = await _sttService.TranscribeAsync(chunk, chunkCts.Token);
-                if (string.IsNullOrWhiteSpace(text)) continue;
-
-                // Skip duplicate text
-                if (text.Trim() == _lastTranslatedText.Trim()) continue;
-                _lastTranslatedText = text;
-
-                StatusChanged?.Invoke("翻译中...");
-
-                var translated = await _translatorService.TranslateAsync(
-                    text, SourceLang, TargetLang, TranslationContext, chunkCts.Token);
-
-                StatusChanged?.Invoke(string.Empty);
-
-                TranslationReady?.Invoke(new TranslationResult
+                string text;
+                try
                 {
-                    OriginalText = text,
-                    TranslatedText = translated,
-                    Timestamp = DateTime.UtcNow
-                });
+                    // Per-chunk timeout to prevent hangs
+                    using var chunkCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    chunkCts.CancelAfter(TimeSpan.FromSeconds(30));
+                    text = await _sttService.TranscribeAsync(chunk, chunkCts.Token);
+                }
+                finally
+                {
+                    SetRecognizing(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(text) || !TryClaimNewText(text))
+                    continue;
+
+                await TranslateSegmentAsync(StartSegment(text));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -328,8 +490,8 @@ public class TranslationPipeline : IDisposable
             }
             catch (OperationCanceledException)
             {
-                Debug.WriteLine("STT/Translate chunk timed out");
-                ErrorOccurred?.Invoke("处理超时，跳过当前片段");
+                Debug.WriteLine("STT chunk timed out");
+                ErrorOccurred?.Invoke("识别超时，跳过当前片段");
             }
             catch (HttpRequestException ex)
             {
@@ -338,12 +500,18 @@ public class TranslationPipeline : IDisposable
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"STT/Translate error: {ex}");
-                ErrorOccurred?.Invoke($"翻译错误: {ex.Message}");
+                Debug.WriteLine($"STT error: {ex}");
+                ErrorOccurred?.Invoke($"识别错误: {ex.Message}");
             }
         }
 
         Debug.WriteLine("SttTranslateLoopAsync exited");
+    }
+
+    private void SetRecognizing(bool value)
+    {
+        lock (_statusLock) _isRecognizing = value;
+        PublishStatus();
     }
 
     private bool IsSilent(AudioChunk chunk)

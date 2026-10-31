@@ -69,6 +69,9 @@ public class VoskStreamingService : IStreamingSttService
 
     public event Action<SttResult>? ResultReceived;
 
+    // Runs in-process, so there is no connection to lose.
+    public event Action<SttConnectionStatus>? ConnectionChanged { add { } remove { } }
+
     public VoskStreamingService(string modelPath)
     {
         _modelPath = modelPath;

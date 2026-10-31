@@ -8,8 +8,7 @@ namespace RealTimeTrans.Translation;
 
 /// <summary>
 /// LLM-based translation service using OpenAI Chat Completions compatible API.
-/// Uses SSE streaming (stream: true) to collect the full translation from
-/// incremental delta.content chunks.
+/// Uses SSE streaming (stream: true) and reports the translation as delta.content chunks arrive.
 /// </summary>
 public class LlmTranslatorService : ITranslatorService
 {
@@ -18,7 +17,7 @@ public class LlmTranslatorService : ITranslatorService
     private readonly string _apiKey;
     private readonly string _model;
 
-    public LlmTranslatorService(string baseUrl, string apiKey, string model)
+    public LlmTranslatorService(string baseUrl, string apiKey, string model, HttpMessageHandler? handler = null)
     {
         baseUrl = baseUrl.TrimEnd('/');
         if (baseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
@@ -27,10 +26,11 @@ public class LlmTranslatorService : ITranslatorService
         _baseUrl = baseUrl;
         _apiKey = apiKey;
         _model = model;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _http = (handler == null ? new HttpClient() : new HttpClient(handler));
+        _http.Timeout = TimeSpan.FromSeconds(30);
     }
 
-    public async Task<string> TranslateAsync(string text, string sourceLang, string targetLang, string? contextSnippet, CancellationToken ct)
+    public async Task<string> TranslateAsync(string text, string sourceLang, string targetLang, string? contextSnippet, CancellationToken ct, Action<string>? onPartial = null)
     {
         if (string.IsNullOrWhiteSpace(text))
             return string.Empty;
@@ -99,8 +99,11 @@ public class LlmTranslatorService : ITranslatorService
                 if (delta.TryGetProperty("content", out var contentElement))
                 {
                     var content = contentElement.GetString();
-                    if (content != null)
+                    if (!string.IsNullOrEmpty(content))
+                    {
                         sb.Append(content);
+                        onPartial?.Invoke(sb.ToString());
+                    }
                 }
             }
             catch (JsonException)
