@@ -796,7 +796,7 @@
                                 </Grid>
 
                                 <CheckBox x:Name="ChkTransparentIdle" Margin="0,0,0,14"
-                                          Content="鼠标移开时隐藏背景（像歌词一样只留带描边的文字）"/>
+                                          Content="鼠标移开时隐藏窗口背景（每行字幕保留深色底框）"/>
 
                                 <TextBlock Style="{StaticResource FieldLabel}" Text="背景颜色" Margin="0,0,0,6"/>
                                 <WrapPanel x:Name="BgColorPanel" Margin="0,0,0,12">

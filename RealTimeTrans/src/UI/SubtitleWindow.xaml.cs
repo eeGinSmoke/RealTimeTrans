@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using Primitives = System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Interop;
-using System.Windows.Media.Effects;
 using Input = System.Windows.Input;
 using Media = System.Windows.Media;
 using Controls = System.Windows.Controls;
@@ -28,12 +27,17 @@ namespace RealTimeTrans.UI;
 public partial class SubtitleWindow : Window
 {
     private const double LevelMeterWidth = 40;
-    private const double OldestRowOpacity = 0.5;
-    private const double RowOpacityStep = 0.12;
+    private const double OldestRowOpacity = 0.8;
+    private const double RowOpacityStep = 0.05;
     private const double FollowTailTolerance = 2;
 
     // Not zero: Windows passes clicks through pixels with zero alpha, and the mouse must still find the window.
     private const byte IdleBackgroundAlpha = 4;
+
+    // With the window background gone, each row needs its own dark box: white text on a white page
+    // has no contrast at all, and no shadow fixes that. This depth keeps text readable on any page,
+    // even if the background opacity slider is set lower.
+    private const double MinRowBackingOpacity = 0.85;
 
     // Extra rows kept while the user reads back, so old rows don't vanish under the cursor.
     private const int ScrollbackWhileReading = 50;
@@ -77,6 +81,7 @@ public partial class SubtitleWindow : Window
 
     private Media.Brush _hoverBackground = Media.Brushes.Black;
     private Media.Brush _idleBackground = Media.Brushes.Black;
+    private Media.Brush _rowBacking = Media.Brushes.Transparent;
     private PipelineStatus? _status;
     private bool _isHovering;
     private bool _isPlaced;
@@ -205,6 +210,7 @@ public partial class SubtitleWindow : Window
             ClearInterim();
 
             row = new SegmentRow(segment);
+            row.Root.Background = _rowBacking;
             _rows.Add(row);
             _rowsById[segment.Id] = row;
             TranslationStack.Children.Add(row.Root);
@@ -275,11 +281,11 @@ public partial class SubtitleWindow : Window
         {
             _interimStable = new Run
             {
-                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xBB, 0xFF, 0xFF, 0xFF)),
+                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xDD, 0xFF, 0xFF, 0xFF)),
             };
             _interimChanging = new Run
             {
-                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xBB, 0xFF, 0xFF, 0xFF)),
                 FontStyle = FontStyles.Italic,
             };
 
@@ -294,9 +300,11 @@ public partial class SubtitleWindow : Window
 
             _interimEntry = new Border
             {
+                Background = _rowBacking,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(0, 0, 0, 2),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 Child = _interimBlock,
             };
 
@@ -493,21 +501,19 @@ public partial class SubtitleWindow : Window
                 _idleBackground = config.SubtitleTransparentWhenIdle
                     ? new Media.SolidColorBrush(Media.Color.FromArgb(IdleBackgroundAlpha, 0, 0, 0))
                     : _hoverBackground;
+
+                var backingAlpha = (byte)(Math.Max(config.SubtitleBgOpacity, MinRowBackingOpacity) * 255);
+                _rowBacking = config.SubtitleTransparentWhenIdle
+                    ? new Media.SolidColorBrush(Media.Color.FromArgb(backingAlpha, color.Value.R, color.Value.G, color.Value.B))
+                    : Media.Brushes.Transparent;
             }
         }
         catch { }
 
-        // Bare text needs an outline to stay readable over whatever is behind it.
-        TranslationStack.Effect = config.SubtitleTransparentWhenIdle
-            ? new DropShadowEffect
-            {
-                Color = Media.Colors.Black,
-                ShadowDepth = 0,
-                BlurRadius = 5,
-                Opacity = 1,
-                RenderingBias = RenderingBias.Performance,
-            }
-            : null;
+        foreach (var row in _rows)
+            row.Root.Background = _rowBacking;
+        if (_interimEntry != null)
+            _interimEntry.Background = _rowBacking;
         UpdateChrome();
 
         foreach (var row in _rows)
@@ -567,6 +573,17 @@ public partial class SubtitleWindow : Window
     }
 
     // --- Hover ---
+
+    private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible)
+            return;
+
+        // A hidden window never sees the mouse leave. Without this the toolbar would still be up when it returns.
+        _hideControlTimer.Stop();
+        _isPressed = false;
+        SetHovering(false);
+    }
 
     private void Window_MouseEnter(object sender, Input.MouseEventArgs e)
     {
@@ -777,8 +794,8 @@ public partial class SubtitleWindow : Window
     /// <summary>One sentence: the original above its translation, which changes with the segment's state.</summary>
     private sealed class SegmentRow
     {
-        private static readonly Media.Brush OriginalBrush = Frozen(0xAA, 0xFF, 0xFF, 0xFF);
-        private static readonly Media.Brush PendingBrush = Frozen(0x66, 0xFF, 0xFF, 0xFF);
+        private static readonly Media.Brush OriginalBrush = Frozen(0xDD, 0xFF, 0xFF, 0xFF);
+        private static readonly Media.Brush PendingBrush = Frozen(0xBB, 0xFF, 0xFF, 0xFF);
         private static readonly Media.Brush FailedBrush = Frozen(0xFF, 0xFF, 0xB7, 0x4D);
 
         private readonly TextBlock _original;
@@ -819,10 +836,10 @@ public partial class SubtitleWindow : Window
 
             Root = new Border
             {
-                Background = Media.Brushes.Transparent,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(0, 0, 0, 2),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 Tag = this,
                 Child = Content,
             };

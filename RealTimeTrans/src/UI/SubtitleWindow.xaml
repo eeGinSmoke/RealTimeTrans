@@ -16,6 +16,7 @@
         PreviewMouseLeftButtonDown="Window_PreviewMouseLeftButtonDown"
         PreviewMouseMove="Window_PreviewMouseMove"
         PreviewMouseLeftButtonUp="Window_PreviewMouseLeftButtonUp"
+        IsVisibleChanged="Window_IsVisibleChanged"
         LocationChanged="Window_LocationChanged"
         SizeChanged="Window_SizeChanged">
 

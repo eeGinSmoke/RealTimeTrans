@@ -368,9 +368,22 @@ public partial class App : System.Windows.Application
         // overlay position into Config, which the settings dialog copies from.
         var captionsWerePaused = _soundCaptions?.IsPaused == true;
         var pipelineWasPaused = _pipeline?.IsPaused == true;
+        var subtitleWasVisible = _subtitleWindow?.IsVisible == true;
+
+        void RestoreActiveMode()
+        {
+            if (!pipelineWasPaused) _pipeline?.Resume();
+            if (!captionsWerePaused) _soundCaptions?.Resume();
+            if (subtitleWasVisible) _subtitleWindow?.Show();
+        }
+
         _pipeline?.Pause();
         _soundCaptions?.Lock();
         _soundCaptions?.Pause();
+
+        // The always-on-top overlay would otherwise sit over the dialog and catch clicks meant for
+        // whatever is behind it. Translation is paused here anyway, so it has nothing to show.
+        _subtitleWindow?.Hide();
 
         try
         {
@@ -388,6 +401,7 @@ public partial class App : System.Windows.Application
             catch { }
             System.Windows.MessageBox.Show(ex.ToString(), "Settings Error",
                 System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            RestoreActiveMode();
             return;
         }
 
@@ -408,8 +422,7 @@ public partial class App : System.Windows.Application
             catch { }
             System.Windows.MessageBox.Show(ex.ToString(), "Settings Error",
                 System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
-            if (!pipelineWasPaused) _pipeline?.Resume();
-            if (!captionsWerePaused) _soundCaptions?.Resume();
+            RestoreActiveMode();
             return;
         }
 
@@ -425,9 +438,8 @@ public partial class App : System.Windows.Application
         }
         else
         {
-            // Cancelled — resume the active mode, unless the user had paused it before opening settings
-            if (!pipelineWasPaused) _pipeline?.Resume();
-            if (!captionsWerePaused) _soundCaptions?.Resume();
+            // Cancelled — back to how things were before opening settings
+            RestoreActiveMode();
         }
     }
 

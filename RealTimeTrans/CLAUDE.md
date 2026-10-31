@@ -195,11 +195,13 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 ### SubtitleWindow（字幕悬浮窗）
 
 - 每句一行，定稿后立刻出现，译文逐字填入；失败时该行显示原因，不影响其他行
-- 条数可配置（`SubtitleMaxEntries`，默认 5），旧行逐渐变淡；用户往上翻时暂不裁剪，显示“回到最新”按钮
+- 条数可配置（`SubtitleMaxEntries`，默认 5），旧行略微变淡（最低 0.8）；用户往上翻时暂不裁剪，显示“回到最新”按钮
 - 双字体大小（原文/译文独立字号）
 - 类似桌面歌词：窗口任意位置按住拖动（Preview 事件里判断，因为 ScrollViewer 会吞掉左键按下），没拖动就算点击
 - 缩放：四边四角的 `ResizeZone` 热区，用 `SetWindowPos` 一次设好位置和大小，避免拖左边、上边时对边抖动
-- 工具栏只在鼠标悬停时浮现；`SubtitleTransparentWhenIdle` 开启时背景也一起隐藏，只留带描边的文字
+- 工具栏只在鼠标悬停时浮现；`SubtitleTransparentWhenIdle` 开启时窗口背景也一起隐藏，每行字幕保留紧贴文字的深色底框
+- 底框不能换成描边或阴影：白字在白色页面上对比度是 1.0。底框深度至少 `MinRowBackingOpacity`（0.85），白底上译文对比度约 7.3、原文约 6.0
+- 打开设置时隐藏字幕窗口，否则置顶窗口会盖住设置页并挡住点击；关闭设置后恢复
 - 背景不能完全透明（`IdleBackgroundAlpha`、`ResizeZone` 都留了一点点 alpha）：Windows 会让点击穿过 alpha 为 0 的像素，鼠标就找不到窗口了
 - 鼠标移开后，重连、错误、暂停这些状态还会显示在右上角（`IdleStatus`）
 - 位置和大小自动保存（`SubtitleLeft/Top/Width/Height`），保存设置时窗口和字幕都保留
