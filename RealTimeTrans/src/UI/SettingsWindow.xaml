@@ -1,287 +1,920 @@
 <Window x:Class="RealTimeTrans.UI.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Settings" Height="640" Width="640"
+        Title="设置 - RealTimeTrans"
+        Height="680" Width="820"
+        MinHeight="520" MinWidth="700"
         Icon="pack://application:,,,/app.ico"
         WindowStartupLocation="CenterScreen"
-        MinHeight="400"
-        ResizeMode="CanResizeWithGrip">
+        ResizeMode="CanResizeWithGrip"
+        Background="#F5F6F8"
+        Foreground="#1F2937"
+        FontFamily="Microsoft YaHei UI"
+        FontSize="13"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="AccentBrush" Color="#4F46E5"/>
+        <SolidColorBrush x:Key="AccentHoverBrush" Color="#4338CA"/>
+        <SolidColorBrush x:Key="AccentSoftBrush" Color="#EEF2FF"/>
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="SubtleBrush" Color="#F3F4F6"/>
+        <SolidColorBrush x:Key="LineBrush" Color="#E5E7EB"/>
+        <SolidColorBrush x:Key="FieldLineBrush" Color="#D1D5DB"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#6B7280"/>
+        <SolidColorBrush x:Key="WarningBrush" Color="#C2410C"/>
+
+        <!-- Layout helpers -->
+        <Style x:Key="PageScroller" TargetType="ScrollViewer">
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="Padding" Value="0,0,8,0"/>
+        </Style>
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+        </Style>
+        <Style x:Key="PageHint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="16"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="SliderLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="SliderValue" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+        </Style>
+        <Style x:Key="FootNote" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Warning" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="StatusPanel" TargetType="Border">
+            <Setter Property="Background" Value="#F9FAFB"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="10"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+
+        <!-- Buttons -->
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="Foreground" Value="#1F2937"/>
+            <Setter Property="BorderBrush" Value="{StaticResource FieldLineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Text inputs -->
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource FieldLineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource FieldLineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ComboBox -->
+        <Style x:Key="ComboToggle" TargetType="ToggleButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ClickMode" Value="Press"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Chrome"
+                                Background="{StaticResource SurfaceBrush}"
+                                BorderBrush="{StaticResource FieldLineBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6">
+                            <Path HorizontalAlignment="Right"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,10,0"
+                                  Data="M 0 0 L 4 4 L 8 0"
+                                  Stroke="{StaticResource MutedBrush}"
+                                  StrokeThickness="1.5"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="#F9FAFB"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Style="{StaticResource ComboToggle}"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            <ContentPresenter IsHitTestVisible="False"
+                                              Margin="9,0,26,0"
+                                              HorizontalAlignment="Left"
+                                              VerticalAlignment="Center"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"/>
+                            <Popup x:Name="PART_Popup"
+                                   Placement="Bottom"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   PopupAnimation="Fade">
+                                <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                                        MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                        Margin="0,2,0,0"
+                                        Padding="4"
+                                        Background="{StaticResource SurfaceBrush}"
+                                        BorderBrush="{StaticResource FieldLineBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Chrome" CornerRadius="4" Padding="{TemplateBinding Padding}" Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Slider -->
+        <Style x:Key="SliderFilled" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Grid Background="Transparent">
+                            <Border Height="4" CornerRadius="2" Background="{StaticResource AccentBrush}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SliderEmpty" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Grid Background="Transparent">
+                            <Border Height="4" CornerRadius="2" Background="{StaticResource LineBrush}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Track x:Name="PART_Track" Height="20">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource SliderFilled}" Command="{x:Static Slider.DecreaseLarge}"/>
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource SliderEmpty}" Command="{x:Static Slider.IncreaseLarge}"/>
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Width="16" Height="16" Cursor="Hand">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Ellipse Fill="White" Stroke="{StaticResource AccentBrush}" StrokeThickness="2"/>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Segmented choice built from radio buttons -->
+        <Style x:Key="SegmentHost" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SubtleBrush}"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="3"/>
+        </Style>
+        <Style x:Key="Segment" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#4B5563"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Chrome" CornerRadius="6" Padding="14,6" Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#1F2937"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Colour swatch radio: a ring appears around the chosen colour -->
+        <Style x:Key="Swatch" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Ring"
+                                BorderThickness="2"
+                                BorderBrush="Transparent"
+                                CornerRadius="8"
+                                Padding="2"
+                                Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Sidebar navigation: a TabControl, so selection logic stays ordinary -->
+        <Style x:Key="NavTabs" TargetType="TabControl">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{StaticResource SurfaceBrush}"
+                                    BorderBrush="{StaticResource LineBrush}"
+                                    BorderThickness="0,0,1,0">
+                                <StackPanel IsItemsHost="True" Margin="8,10"/>
+                            </Border>
+                            <ContentPresenter x:Name="PART_SelectedContentHost"
+                                              Grid.Column="1"
+                                              ContentSource="SelectedContent"
+                                              Margin="20,16,12,12"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Chrome" CornerRadius="6" Padding="10,8" Margin="0,0,0,2" Background="Transparent">
+                            <ContentPresenter ContentSource="Header"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SubtleBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="NavGlyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <!-- Rule table -->
+        <Style TargetType="DataGrid">
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource SubtleBrush}"/>
+            <Setter Property="RowHeaderWidth" Value="0"/>
+            <Setter Property="MinRowHeight" Value="30"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#F9FAFB"/>
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="8,6"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridCell">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter VerticalAlignment="Center" Margin="8,0"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                    <Setter Property="Foreground" Value="#1F2937"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Footer message: read-only text box so errors can be copied; gone when empty -->
+        <Style x:Key="StatusMessage" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="MaxHeight" Value="64"/>
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- App mode -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="16,12,16,0">
-            <TextBlock Text="工作模式:" Margin="0,0,12,0" VerticalAlignment="Center"/>
-            <RadioButton x:Name="RadioModeTranslation" Content="实时翻译" GroupName="AppMode"
-                         IsChecked="True" Margin="0,0,16,0" VerticalAlignment="Center"
-                         Checked="AppModeChanged"/>
-            <RadioButton x:Name="RadioModeSoundCaption" Content="音效提示" GroupName="AppMode"
-                         VerticalAlignment="Center" Checked="AppModeChanged"/>
-        </StackPanel>
-
-        <!-- Tab control -->
-        <TabControl x:Name="SettingsTabs" Grid.Row="1" Margin="12,8,12,0">
-
-            <!-- Tab 1: STT -->
-            <TabItem Header="STT">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <StackPanel>
-                        <WrapPanel Margin="0,0,0,8">
-                            <RadioButton x:Name="RadioCloud" Content="Cloud API" IsChecked="True"
-                                         GroupName="SttProvider" Checked="SttProviderChanged" Margin="0,0,12,0"/>
-                            <RadioButton x:Name="RadioLocal" Content="Local Whisper"
-                                         GroupName="SttProvider" Margin="0,0,12,0" Checked="SttProviderChanged"/>
-                            <RadioButton x:Name="RadioDeepgram" Content="Deepgram"
-                                         GroupName="SttProvider" Margin="0,0,12,0" Checked="SttProviderChanged"/>
-                            <RadioButton x:Name="RadioVosk" Content="Vosk"
-                                         GroupName="SttProvider" Checked="SttProviderChanged"/>
-                        </WrapPanel>
-
-                        <!-- Cloud fields -->
-                        <StackPanel x:Name="CloudPanel">
-                            <TextBlock Text="Base URL:" Margin="0,0,0,2"/>
-                            <TextBox x:Name="TxtCloudBaseUrl" Margin="0,0,0,6"/>
-
-                            <TextBlock Text="API Key:" Margin="0,0,0,2"/>
-                            <PasswordBox x:Name="TxtCloudApiKey" Margin="0,0,0,6"/>
-
-                            <TextBlock Text="Model:" Margin="0,0,0,2"/>
-                            <TextBox x:Name="TxtCloudModel" Margin="0,0,0,2"/>
-                        </StackPanel>
-
-                        <!-- Local fields -->
-                        <StackPanel x:Name="LocalPanel" Visibility="Collapsed">
-                            <TextBlock Text="Whisper Model:" Margin="0,0,0,2"/>
-                            <ComboBox x:Name="CmbLocalModel" Margin="0,0,0,4"
-                                      SelectionChanged="LocalModelSelectionChanged"/>
-
-                            <Border x:Name="ModelStatusBorder" Background="#FFF5F5F5" CornerRadius="4"
-                                    Padding="8" Margin="0,0,0,4">
-                                <StackPanel>
-                                    <TextBlock x:Name="TxtModelStatus" Text="检查中..."
-                                               FontSize="12" Margin="0,0,0,4"/>
-                                    <ProgressBar x:Name="ModelProgressBar" Height="16"
-                                                 Visibility="Collapsed" Margin="0,0,0,4"/>
-                                    <Button x:Name="BtnDownloadModel" Content="下载模型"
-                                            Width="100" HorizontalAlignment="Left"
-                                            Click="DownloadModelClick"/>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock x:Name="TxtLocalModelPath" FontSize="11"
-                                       Foreground="#FF888888" TextWrapping="Wrap"
-                                       Margin="0,2,0,0"/>
-                        </StackPanel>
-
-                        <!-- Deepgram fields -->
-                        <StackPanel x:Name="DeepgramPanel" Visibility="Collapsed">
-                            <TextBlock Text="API Key:" Margin="0,0,0,2"/>
-                            <PasswordBox x:Name="TxtDeepgramApiKey" Margin="0,0,0,6"/>
-
-                            <TextBlock Text="Model:" Margin="0,0,0,2"/>
-                            <TextBox x:Name="TxtDeepgramModel" Text="nova-2" Margin="0,0,0,2"/>
-                        </StackPanel>
-
-                        <!-- Vosk fields -->
-                        <StackPanel x:Name="VoskPanel" Visibility="Collapsed">
-                            <TextBlock x:Name="TxtVoskLangHint" Text="Vosk 仅支持中文和英文语音识别"
-                                       Foreground="#FFFF6600" FontSize="12" Margin="0,0,0,6"
-                                       Visibility="Collapsed"/>
-                            <TextBlock Text="Model:" Margin="0,0,0,2"/>
-                            <ComboBox x:Name="CmbVoskModel" Margin="0,0,0,4"
-                                      SelectionChanged="VoskModelSelectionChanged"/>
-
-                            <Border Background="#FFF5F5F5" CornerRadius="4" Padding="8" Margin="0,0,0,4">
-                                <StackPanel>
-                                    <TextBlock x:Name="TxtVoskModelStatus" Text="检查中..."
-                                               FontSize="12" Margin="0,0,0,4"/>
-                                    <ProgressBar x:Name="VoskModelProgressBar" Height="16"
-                                                 Visibility="Collapsed" Margin="0,0,0,4"/>
-                                    <Button x:Name="BtnDownloadVoskModel" Content="下载模型"
-                                            Width="140" HorizontalAlignment="Left"
-                                            Click="DownloadVoskModelClick"/>
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock x:Name="TxtVoskSavePath" FontSize="11"
-                                       Foreground="#FF888888" TextWrapping="Wrap"
-                                       Margin="0,2,0,0"/>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- Tab 2: Translator -->
-            <TabItem Header="Translator">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <StackPanel>
-                        <!-- Config selector row -->
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <ComboBox x:Name="CmbTranslatorLlm" Width="160"
-                                      SelectionChanged="TranslatorLlmSelectionChanged"/>
-                            <TextBox x:Name="TxtLlmConfigName" Width="120" Margin="8,0,0,0"
-                                     LostFocus="LlmConfigNameLostFocus"/>
-                            <Button x:Name="BtnNewLlm" Content="+" Width="28" Margin="8,0,0,0"
-                                    Click="NewLlmClick" ToolTip="新建配置"/>
-                            <Button x:Name="BtnDeleteLlm" Content="-" Width="28" Margin="4,0,0,0"
-                                    Click="DeleteLlmClick" ToolTip="删除配置"/>
-                        </StackPanel>
-
-                        <TextBlock Text="Base URL:" Margin="0,0,0,2"/>
-                        <TextBox x:Name="TxtTranslatorBaseUrl" Margin="0,0,0,6"
-                                 LostFocus="TranslatorFieldLostFocus"/>
-
-                        <TextBlock Text="API Key:" Margin="0,0,0,2"/>
-                        <PasswordBox x:Name="TxtTranslatorApiKey" Margin="0,0,0,6"
-                                     LostFocus="TranslatorFieldLostFocus"/>
-
-                        <TextBlock Text="Model:" Margin="0,0,0,2"/>
-                        <TextBox x:Name="TxtTranslatorModel" Margin="0,0,0,2"
-                                 LostFocus="TranslatorFieldLostFocus"/>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- Tab 3: Language -->
-            <TabItem Header="Language">
-                <StackPanel Margin="8">
-                    <TextBlock Text="Source Language (STT recognition):" Margin="0,0,0,2"/>
-                    <ComboBox x:Name="CmbSourceLang" Margin="0,0,0,12"
-                              SelectionChanged="LanguageSelectionChanged"/>
-
-                    <TextBlock Text="Target Language (translation output):" Margin="0,0,0,2"/>
-                    <ComboBox x:Name="CmbTargetLang" Margin="0,0,0,12"/>
-
-                    <TextBlock x:Name="TxtLangWarning" TextWrapping="Wrap"
-                               Foreground="#FFFF6600" FontSize="12" Margin="0,4,0,0"
-                               Visibility="Collapsed"/>
+        <!-- Header: app mode -->
+        <Border Grid.Row="0"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="16,10">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="pack://application:,,,/app.ico" Width="26" Height="26" Margin="0,0,10,0"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="RealTimeTrans" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
-            </TabItem>
-
-            <!-- Tab 4: Subtitle Style -->
-            <TabItem Header="Style">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
-                    <StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock Text="工作模式" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <Border Style="{StaticResource SegmentHost}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="原文 Size:" Width="80"/>
-                            <Slider x:Name="SliderOriginalFontSize" Minimum="10" Maximum="24" Width="180"
-                                    ValueChanged="FontSizeSliderChanged" Value="12"/>
-                            <TextBlock x:Name="LblOriginalFontSize" Text="12" Width="30" TextAlignment="Center"/>
+                            <RadioButton x:Name="RadioModeTranslation" Content="实时翻译" GroupName="AppMode"
+                                         Style="{StaticResource Segment}"
+                                         IsChecked="True" Checked="AppModeChanged"/>
+                            <RadioButton x:Name="RadioModeSoundCaption" Content="音效提示" GroupName="AppMode"
+                                         Style="{StaticResource Segment}"
+                                         Checked="AppModeChanged"/>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <TextBlock Text="译文 Size:" Width="80"/>
-                            <Slider x:Name="SliderTranslatedFontSize" Minimum="10" Maximum="24" Width="180"
-                                    ValueChanged="FontSizeSliderChanged" Value="16"/>
-                            <TextBlock x:Name="LblTranslatedFontSize" Text="16" Width="30" TextAlignment="Center"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <TextBlock Text="Opacity:" Width="80"/>
-                            <Slider x:Name="SliderOpacity" Minimum="0.3" Maximum="1.0" Width="180"
-                                    ValueChanged="OpacitySliderChanged" Value="0.85"/>
-                            <TextBlock x:Name="LblOpacity" Text="0.85" Width="30" TextAlignment="Center"/>
-                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
 
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <TextBlock Text="字幕条数:" Width="80"/>
-                            <Slider x:Name="SliderMaxEntries" Minimum="1" Maximum="30" Width="180"
-                                    IsSnapToTickEnabled="True" TickFrequency="1" Value="5"/>
-                            <TextBlock Text="{Binding Value, ElementName=SliderMaxEntries}" Width="30" TextAlignment="Center"/>
-                        </StackPanel>
+        <!-- Pages -->
+        <TabControl x:Name="SettingsTabs" Grid.Row="1" Style="{StaticResource NavTabs}">
 
-                        <!-- Background color -->
-                        <TextBlock Text="背景颜色:" Margin="0,12,0,4"/>
-                        <WrapPanel x:Name="BgColorPanel" Margin="0,0,0,4">
-                            <RadioButton x:Name="BgBlack" GroupName="BgColor" IsChecked="True"
-                                         Checked="BgColorChanged" Margin="0,0,8,0">
-                                <Border Width="24" Height="24" CornerRadius="4"
-                                        Background="#FF000000" BorderBrush="#FF888888" BorderThickness="1"/>
-                            </RadioButton>
-                            <RadioButton x:Name="BgDarkGray" GroupName="BgColor"
-                                         Checked="BgColorChanged" Margin="0,0,8,0">
-                                <Border Width="24" Height="24" CornerRadius="4"
-                                        Background="#FF333333" BorderBrush="#FF888888" BorderThickness="1"/>
-                            </RadioButton>
-                            <RadioButton x:Name="BgDarkBlue" GroupName="BgColor"
-                                         Checked="BgColorChanged" Margin="0,0,8,0">
-                                <Border Width="24" Height="24" CornerRadius="4"
-                                        Background="#FF1A237E" BorderBrush="#FF888888" BorderThickness="1"/>
-                            </RadioButton>
-                            <RadioButton x:Name="BgDarkGreen" GroupName="BgColor"
-                                         Checked="BgColorChanged" Margin="0,0,8,0">
-                                <Border Width="24" Height="24" CornerRadius="4"
-                                        Background="#FF1B5E20" BorderBrush="#FF888888" BorderThickness="1"/>
-                            </RadioButton>
-                            <RadioButton x:Name="BgDarkRed" GroupName="BgColor"
-                                         Checked="BgColorChanged" Margin="0,0,8,0">
-                                <Border Width="24" Height="24" CornerRadius="4"
-                                        Background="#FFB71C1C" BorderBrush="#FF888888" BorderThickness="1"/>
-                            </RadioButton>
-                        </WrapPanel>
+            <!-- STT -->
+            <TabItem x:Name="TabStt">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE720;"/>
+                        <TextBlock Text="语音识别"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer Style="{StaticResource PageScroller}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource PageTitle}" Text="语音识别"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="把电脑正在播放的声音转成文字。Deepgram 和 Vosk 能边说边出字，另外两种每 5 秒出一段。"/>
 
-                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <TextBlock Text="背景透明:" Width="80"/>
-                            <Slider x:Name="SliderBgOpacity" Minimum="0.2" Maximum="1.0" Width="180"
-                                    ValueChanged="BgOpacitySliderChanged" Value="0.67"/>
-                            <TextBlock x:Name="LblBgOpacity" Text="0.67" Width="30" TextAlignment="Center"/>
-                        </StackPanel>
+                        <Border Style="{StaticResource SegmentHost}" Margin="0,0,0,12">
+                            <UniformGrid Rows="1">
+                                <RadioButton x:Name="RadioCloud" Content="云端 API" IsChecked="True"
+                                             Style="{StaticResource Segment}"
+                                             GroupName="SttProvider" Checked="SttProviderChanged"/>
+                                <RadioButton x:Name="RadioLocal" Content="本地 Whisper"
+                                             Style="{StaticResource Segment}"
+                                             GroupName="SttProvider" Checked="SttProviderChanged"/>
+                                <RadioButton x:Name="RadioDeepgram" Content="Deepgram"
+                                             Style="{StaticResource Segment}"
+                                             GroupName="SttProvider" Checked="SttProviderChanged"/>
+                                <RadioButton x:Name="RadioVosk" Content="本地 Vosk"
+                                             Style="{StaticResource Segment}"
+                                             GroupName="SttProvider" Checked="SttProviderChanged"/>
+                            </UniformGrid>
+                        </Border>
 
-                        <!-- Preview -->
-                        <Border Background="#CC000000" CornerRadius="8" Padding="12,8" Margin="0,12,0,0">
-                            <StackPanel x:Name="PreviewPanel">
-                                <TextBlock x:Name="PreviewOriginal"
-                                           Text="Hello, this is the original text."
-                                           Foreground="#AAAAAA" TextWrapping="Wrap"
-                                           Margin="0,0,0,2"/>
-                                <TextBlock x:Name="PreviewTranslated"
-                                           Text="你好，这是翻译后的文本。"
-                                           FontWeight="SemiBold"
-                                           Foreground="White" TextWrapping="Wrap"/>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <!-- Cloud fields -->
+                                <StackPanel x:Name="CloudPanel">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Base URL"/>
+                                    <TextBox x:Name="TxtCloudBaseUrl" Margin="0,0,0,10"/>
+
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="API Key"/>
+                                    <PasswordBox x:Name="TxtCloudApiKey" Margin="0,0,0,10"/>
+
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="模型"/>
+                                    <TextBox x:Name="TxtCloudModel"/>
+                                </StackPanel>
+
+                                <!-- Local fields -->
+                                <StackPanel x:Name="LocalPanel" Visibility="Collapsed">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Whisper 模型"/>
+                                    <ComboBox x:Name="CmbLocalModel" Margin="0,0,0,10"
+                                              SelectionChanged="LocalModelSelectionChanged"/>
+
+                                    <Border x:Name="ModelStatusBorder" Style="{StaticResource StatusPanel}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="TxtModelStatus" Text="检查中..."
+                                                       FontSize="12" Margin="0,0,0,6"/>
+                                            <ProgressBar x:Name="ModelProgressBar" Height="6"
+                                                         Foreground="{StaticResource AccentBrush}"
+                                                         Visibility="Collapsed" Margin="0,0,0,8"/>
+                                            <Button x:Name="BtnDownloadModel" Content="下载模型"
+                                                    HorizontalAlignment="Left"
+                                                    Click="DownloadModelClick"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock x:Name="TxtLocalModelPath" Style="{StaticResource FootNote}"/>
+                                </StackPanel>
+
+                                <!-- Deepgram fields -->
+                                <StackPanel x:Name="DeepgramPanel" Visibility="Collapsed">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="API Key"/>
+                                    <PasswordBox x:Name="TxtDeepgramApiKey" Margin="0,0,0,10"/>
+
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="模型"/>
+                                    <TextBox x:Name="TxtDeepgramModel" Text="nova-2"/>
+                                </StackPanel>
+
+                                <!-- Vosk fields -->
+                                <StackPanel x:Name="VoskPanel" Visibility="Collapsed">
+                                    <TextBlock x:Name="TxtVoskLangHint" Text="Vosk 仅支持中文和英文语音识别"
+                                               Style="{StaticResource Warning}" Margin="0,0,0,8"
+                                               Visibility="Collapsed"/>
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="模型"/>
+                                    <ComboBox x:Name="CmbVoskModel" Margin="0,0,0,10"
+                                              SelectionChanged="VoskModelSelectionChanged"/>
+
+                                    <Border Style="{StaticResource StatusPanel}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="TxtVoskModelStatus" Text="检查中..."
+                                                       FontSize="12" Margin="0,0,0,6"/>
+                                            <ProgressBar x:Name="VoskModelProgressBar" Height="6"
+                                                         Foreground="{StaticResource AccentBrush}"
+                                                         Visibility="Collapsed" Margin="0,0,0,8"/>
+                                            <Button x:Name="BtnDownloadVoskModel" Content="下载模型"
+                                                    HorizontalAlignment="Left"
+                                                    Click="DownloadVoskModelClick"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock x:Name="TxtVoskSavePath" Style="{StaticResource FootNote}"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
-            <!-- Tab 5: Context -->
-            <TabItem Header="Context">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+            <!-- Translator -->
+            <TabItem x:Name="TabTranslator">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8C1;"/>
+                        <TextBlock Text="翻译模型"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer Style="{StaticResource PageScroller}">
                     <StackPanel>
-                        <TextBlock Text="Translation context adjusts the LLM prompt for different domains."
-                                   TextWrapping="Wrap" FontSize="12" Foreground="#FF666666" Margin="0,0,0,8"/>
+                        <TextBlock Style="{StaticResource PageTitle}" Text="翻译模型"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="使用兼容 OpenAI Chat Completions 的接口。可以保存多套配置，下拉切换。"/>
 
-                        <!-- Context selector row -->
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <ComboBox x:Name="CmbContext" Width="160"
-                                      SelectionChanged="ContextSelectionChanged"/>
-                            <TextBox x:Name="TxtContextName" Width="120" Margin="8,0,0,0"
-                                     LostFocus="ContextNameLostFocus"/>
-                            <Button x:Name="BtnNewContext" Content="+" Width="28" Margin="8,0,0,0"
-                                    Click="NewContextClick" ToolTip="新建语境"/>
-                            <Button x:Name="BtnDeleteContext" Content="-" Width="28" Margin="4,0,0,0"
-                                    Click="DeleteContextClick" ToolTip="删除语境"/>
-                        </StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="当前配置"/>
+                                        <ComboBox x:Name="CmbTranslatorLlm"
+                                                  SelectionChanged="TranslatorLlmSelectionChanged"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="配置名称"/>
+                                        <TextBox x:Name="TxtLlmConfigName"
+                                                 LostFocus="LlmConfigNameLostFocus"/>
+                                    </StackPanel>
+                                    <Button x:Name="BtnNewLlm" Grid.Column="2" Content="+" Padding="11,5"
+                                            VerticalAlignment="Bottom" Margin="8,0,0,0"
+                                            Click="NewLlmClick" ToolTip="新建配置"/>
+                                    <Button x:Name="BtnDeleteLlm" Grid.Column="3" Content="-" Padding="12,5"
+                                            VerticalAlignment="Bottom" Margin="4,0,0,0"
+                                            Click="DeleteLlmClick" ToolTip="删除配置"/>
+                                </Grid>
 
-                        <TextBlock Text="Prompt Snippet:" Margin="0,0,0,2"/>
-                        <TextBox x:Name="TxtContextPrompt" TextWrapping="Wrap" AcceptsReturn="True"
-                                 MinHeight="80" MaxHeight="200" VerticalScrollBarVisibility="Auto"
-                                 Margin="0,0,0,4"
-                                 LostFocus="ContextPromptLostFocus"/>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Base URL"/>
+                                <TextBox x:Name="TxtTranslatorBaseUrl" Margin="0,0,0,10"
+                                         LostFocus="TranslatorFieldLostFocus"/>
 
-                        <TextBlock Text="General 语境不可删除（使用基础翻译提示词）。"
-                                   FontSize="11" Foreground="#FF888888" Margin="0,4,0,0"/>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="API Key"/>
+                                <PasswordBox x:Name="TxtTranslatorApiKey" Margin="0,0,0,10"
+                                             LostFocus="TranslatorFieldLostFocus"/>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="模型"/>
+                                <TextBox x:Name="TxtTranslatorModel"
+                                         LostFocus="TranslatorFieldLostFocus"/>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
-            <!-- Tab 6: Sound captions -->
-            <TabItem x:Name="SoundCaptionTab" Header="音效提示">
-                <Grid Margin="8">
+            <!-- Language -->
+            <TabItem x:Name="TabLanguage">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE774;"/>
+                        <TextBlock Text="语言"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer Style="{StaticResource PageScroller}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource PageTitle}" Text="语言"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="听的是什么语言，翻译成什么语言。"/>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="源语言（语音识别）"/>
+                                <ComboBox x:Name="CmbSourceLang" Margin="0,0,0,12"
+                                          SelectionChanged="LanguageSelectionChanged"/>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="目标语言（翻译输出）"/>
+                                <ComboBox x:Name="CmbTargetLang"/>
+
+                                <TextBlock x:Name="TxtLangWarning" Style="{StaticResource Warning}"
+                                           Margin="0,10,0,0" Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Subtitle style -->
+            <TabItem x:Name="TabStyle">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE771;"/>
+                        <TextBlock Text="字幕样式"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer Style="{StaticResource PageScroller}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource PageTitle}" Text="字幕样式"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="调整时可以看最下方的预览。"/>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="44"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource SliderLabel}" Text="原文字号"/>
+                                    <Slider x:Name="SliderOriginalFontSize" Grid.Column="1" Minimum="10" Maximum="24"
+                                            ValueChanged="FontSizeSliderChanged" Value="12"/>
+                                    <TextBlock x:Name="LblOriginalFontSize" Grid.Column="2" Style="{StaticResource SliderValue}" Text="12"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="44"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource SliderLabel}" Text="译文字号"/>
+                                    <Slider x:Name="SliderTranslatedFontSize" Grid.Column="1" Minimum="10" Maximum="24"
+                                            ValueChanged="FontSizeSliderChanged" Value="16"/>
+                                    <TextBlock x:Name="LblTranslatedFontSize" Grid.Column="2" Style="{StaticResource SliderValue}" Text="16"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="44"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource SliderLabel}" Text="整体不透明"/>
+                                    <Slider x:Name="SliderOpacity" Grid.Column="1" Minimum="0.3" Maximum="1.0"
+                                            ValueChanged="OpacitySliderChanged" Value="0.85"/>
+                                    <TextBlock x:Name="LblOpacity" Grid.Column="2" Style="{StaticResource SliderValue}" Text="0.85"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="44"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource SliderLabel}" Text="字幕条数"/>
+                                    <Slider x:Name="SliderMaxEntries" Grid.Column="1" Minimum="1" Maximum="30"
+                                            IsSnapToTickEnabled="True" TickFrequency="1" Value="5"/>
+                                    <TextBlock Grid.Column="2" Style="{StaticResource SliderValue}"
+                                               Text="{Binding Value, ElementName=SliderMaxEntries}"/>
+                                </Grid>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="背景颜色" Margin="0,0,0,6"/>
+                                <WrapPanel x:Name="BgColorPanel" Margin="0,0,0,12">
+                                    <RadioButton x:Name="BgBlack" GroupName="BgColor" IsChecked="True"
+                                                 Style="{StaticResource Swatch}" ToolTip="黑色"
+                                                 Checked="BgColorChanged">
+                                        <Border Width="26" Height="26" CornerRadius="4" Background="#FF000000"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="BgDarkGray" GroupName="BgColor"
+                                                 Style="{StaticResource Swatch}" ToolTip="深灰"
+                                                 Checked="BgColorChanged">
+                                        <Border Width="26" Height="26" CornerRadius="4" Background="#FF333333"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="BgDarkBlue" GroupName="BgColor"
+                                                 Style="{StaticResource Swatch}" ToolTip="深蓝"
+                                                 Checked="BgColorChanged">
+                                        <Border Width="26" Height="26" CornerRadius="4" Background="#FF1A237E"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="BgDarkGreen" GroupName="BgColor"
+                                                 Style="{StaticResource Swatch}" ToolTip="深绿"
+                                                 Checked="BgColorChanged">
+                                        <Border Width="26" Height="26" CornerRadius="4" Background="#FF1B5E20"/>
+                                    </RadioButton>
+                                    <RadioButton x:Name="BgDarkRed" GroupName="BgColor"
+                                                 Style="{StaticResource Swatch}" ToolTip="深红"
+                                                 Checked="BgColorChanged">
+                                        <Border Width="26" Height="26" CornerRadius="4" Background="#FFB71C1C"/>
+                                    </RadioButton>
+                                </WrapPanel>
+
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="44"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource SliderLabel}" Text="背景不透明"/>
+                                    <Slider x:Name="SliderBgOpacity" Grid.Column="1" Minimum="0.2" Maximum="1.0"
+                                            ValueChanged="BgOpacitySliderChanged" Value="0.67"/>
+                                    <TextBlock x:Name="LblBgOpacity" Grid.Column="2" Style="{StaticResource SliderValue}" Text="0.67"/>
+                                </Grid>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="预览" Margin="0,0,0,6"/>
+                                <Border Background="#CC000000" CornerRadius="8" Padding="12,8">
+                                    <StackPanel x:Name="PreviewPanel">
+                                        <TextBlock x:Name="PreviewOriginal"
+                                                   Text="Hello, this is the original text."
+                                                   Foreground="#AAAAAA" TextWrapping="Wrap"
+                                                   Margin="0,0,0,2"/>
+                                        <TextBlock x:Name="PreviewTranslated"
+                                                   Text="你好，这是翻译后的文本。"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="White" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Context -->
+            <TabItem x:Name="TabContext">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8BD;"/>
+                        <TextBlock Text="翻译语境"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer Style="{StaticResource PageScroller}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource PageTitle}" Text="翻译语境"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="语境会加进翻译提示词，让译文更贴合内容。字幕窗口上也能随时切换。"/>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="当前语境"/>
+                                        <ComboBox x:Name="CmbContext"
+                                                  SelectionChanged="ContextSelectionChanged"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="语境名称"/>
+                                        <TextBox x:Name="TxtContextName"
+                                                 LostFocus="ContextNameLostFocus"/>
+                                    </StackPanel>
+                                    <Button x:Name="BtnNewContext" Grid.Column="2" Content="+" Padding="11,5"
+                                            VerticalAlignment="Bottom" Margin="8,0,0,0"
+                                            Click="NewContextClick" ToolTip="新建语境"/>
+                                    <Button x:Name="BtnDeleteContext" Grid.Column="3" Content="-" Padding="12,5"
+                                            VerticalAlignment="Bottom" Margin="4,0,0,0"
+                                            Click="DeleteContextClick" ToolTip="删除语境"/>
+                                </Grid>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="提示词片段"/>
+                                <TextBox x:Name="TxtContextPrompt" TextWrapping="Wrap" AcceptsReturn="True"
+                                         VerticalContentAlignment="Top"
+                                         MinHeight="110" MaxHeight="220" VerticalScrollBarVisibility="Auto"
+                                         LostFocus="ContextPromptLostFocus"/>
+
+                                <TextBlock Style="{StaticResource FootNote}" Margin="0,8,0,0"
+                                           Text="General 语境不可删除（使用基础翻译提示词）。"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Sound captions -->
+            <TabItem x:Name="SoundCaptionTab">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE767;"/>
+                        <TextBlock Text="音效提示"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
@@ -289,88 +922,142 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" TextWrapping="Wrap" FontSize="12" Foreground="#FF666666" Margin="0,0,0,6"
+                    <TextBlock Grid.Row="0" Style="{StaticResource PageTitle}" Text="音效提示"/>
+                    <TextBlock Grid.Row="1" Style="{StaticResource PageHint}"
                                Text="按键鼠和系统事件显示仿 Minecraft 的提示，不分析真实音频。普通按键不显示具体字母，按键内容不会写入硬盘或上传。"/>
 
-                    <DataGrid x:Name="GridSoundRules" Grid.Row="1"
+                    <DataGrid x:Name="GridSoundRules" Grid.Row="2"
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
-                              CanUserResizeRows="False" CanUserSortColumns="False"
+                              CanUserResizeRows="False" CanUserSortColumns="False" CanUserReorderColumns="False"
                               HeadersVisibility="Column" GridLinesVisibility="Horizontal"
-                              SelectionMode="Single" MinHeight="120">
+                              SelectionMode="Single" SelectionUnit="FullRow" MinHeight="120">
+                        <DataGrid.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource AccentBrush}"
+                                                   Margin="8,10,0,4"/>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </DataGrid.GroupStyle>
                         <DataGrid.Columns>
-                            <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="40"/>
-                            <DataGridTextColumn Header="分类" Binding="{Binding CategoryName, Mode=OneWay}" IsReadOnly="True" Width="85"/>
-                            <DataGridTextColumn Header="事件" Binding="{Binding EventName, Mode=OneWay}" IsReadOnly="True" Width="110"/>
+                            <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="48"/>
+                            <DataGridTextColumn Header="事件" Binding="{Binding EventName, Mode=OneWay}" IsReadOnly="True" Width="130"/>
                             <DataGridTextColumn Header="显示文字" Binding="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
                             <DataGridComboBoxColumn x:Name="ColSoundDirection" Header="方向"
                                                     SelectedValueBinding="{Binding Direction, UpdateSourceTrigger=PropertyChanged}"
-                                                    SelectedValuePath="Value" DisplayMemberPath="Label" Width="70"/>
-                            <DataGridTextColumn Header="冷却ms" Binding="{Binding CooldownMs, UpdateSourceTrigger=LostFocus}" Width="55"/>
+                                                    SelectedValuePath="Value" DisplayMemberPath="Label" Width="80"/>
+                            <DataGridTextColumn Header="冷却 ms" Binding="{Binding CooldownMs, UpdateSourceTrigger=LostFocus}" Width="66"/>
                         </DataGrid.Columns>
                     </DataGrid>
 
                     <!-- Custom key rule -->
-                    <Grid Grid.Row="2" Margin="0,6,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="110"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="按键:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <TextBox x:Name="TxtSoundChord" Grid.Column="1" IsReadOnly="True" IsReadOnlyCaretVisible="False"
-                                 ToolTip="点这里后按下想设置的按键或组合键"
-                                 PreviewKeyDown="SoundChord_PreviewKeyDown"
-                                 InputMethod.IsInputMethodEnabled="False"/>
-                        <TextBlock Grid.Column="2" Text="文字:" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                        <TextBox x:Name="TxtSoundChordText" Grid.Column="3"/>
-                        <Button Grid.Column="4" Content="添加" Padding="10,1" Margin="6,0,0,0" Click="AddSoundRuleClick"/>
-                        <Button Grid.Column="5" Content="删除选中" Padding="6,1" Margin="4,0,0,0" Click="DeleteSoundRuleClick"/>
-                    </Grid>
+                    <Border Grid.Row="3" Style="{StaticResource Card}" Padding="12" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="按键" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox x:Name="TxtSoundChord" Grid.Column="1" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                     ToolTip="点这里后按下想设置的按键或组合键"
+                                     PreviewKeyDown="SoundChord_PreviewKeyDown"
+                                     InputMethod.IsInputMethodEnabled="False"/>
+                            <TextBlock Grid.Column="2" Text="文字" VerticalAlignment="Center" Margin="10,0,6,0"/>
+                            <TextBox x:Name="TxtSoundChordText" Grid.Column="3"/>
+                            <Button Grid.Column="4" Content="添加" Margin="8,0,0,0" Click="AddSoundRuleClick"/>
+                            <Button Grid.Column="5" Content="删除选中" Margin="4,0,0,0" Click="DeleteSoundRuleClick"/>
+                        </Grid>
+                    </Border>
 
                     <!-- Overlay style -->
-                    <WrapPanel Grid.Row="3" Margin="0,6,0,0">
-                        <TextBlock Text="字号:" VerticalAlignment="Center"/>
-                        <Slider x:Name="SliderCaptionFontSize" Minimum="10" Maximum="28" Width="70" Margin="4,0,10,0"
-                                IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" ToolTip="{Binding Value, RelativeSource={RelativeSource Self}}"/>
-                        <TextBlock Text="显示秒数:" VerticalAlignment="Center"/>
-                        <Slider x:Name="SliderCaptionSeconds" Minimum="1" Maximum="10" Width="70" Margin="4,0,10,0"
-                                IsSnapToTickEnabled="True" TickFrequency="0.5" VerticalAlignment="Center" ToolTip="{Binding Value, RelativeSource={RelativeSource Self}}"/>
-                        <TextBlock Text="最多行数:" VerticalAlignment="Center"/>
-                        <Slider x:Name="SliderCaptionRows" Minimum="3" Maximum="15" Width="70" Margin="4,0,10,0"
-                                IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" ToolTip="{Binding Value, RelativeSource={RelativeSource Self}}"/>
-                        <TextBlock Text="背景不透明:" VerticalAlignment="Center"/>
-                        <Slider x:Name="SliderCaptionBg" Minimum="0.2" Maximum="1" Width="70" Margin="4,0,10,0"
-                                VerticalAlignment="Center" ToolTip="{Binding Value, RelativeSource={RelativeSource Self}}"/>
-                        <Button Content="恢复默认文字" Padding="6,1" Click="ResetSoundRulesClick"/>
-                    </WrapPanel>
+                    <Expander Grid.Row="4" Header="提示栏样式" Margin="0,10,0,0">
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="72"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="36"/>
+                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="72"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="36"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="8"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="8"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Style="{StaticResource SliderLabel}" Text="字号"/>
+                            <Slider x:Name="SliderCaptionFontSize" Grid.Column="1" Minimum="10" Maximum="28"
+                                    IsSnapToTickEnabled="True" TickFrequency="1"/>
+                            <TextBlock Grid.Column="2" Style="{StaticResource SliderValue}"
+                                       Text="{Binding Value, ElementName=SliderCaptionFontSize}"/>
+
+                            <TextBlock Grid.Column="4" Style="{StaticResource SliderLabel}" Text="显示秒数"/>
+                            <Slider x:Name="SliderCaptionSeconds" Grid.Column="5" Minimum="1" Maximum="10"
+                                    IsSnapToTickEnabled="True" TickFrequency="0.5"/>
+                            <TextBlock Grid.Column="6" Style="{StaticResource SliderValue}"
+                                       Text="{Binding Value, ElementName=SliderCaptionSeconds}"/>
+
+                            <TextBlock Grid.Row="2" Style="{StaticResource SliderLabel}" Text="最多行数"/>
+                            <Slider x:Name="SliderCaptionRows" Grid.Row="2" Grid.Column="1" Minimum="3" Maximum="15"
+                                    IsSnapToTickEnabled="True" TickFrequency="1"/>
+                            <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource SliderValue}"
+                                       Text="{Binding Value, ElementName=SliderCaptionRows}"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="4" Style="{StaticResource SliderLabel}" Text="背景不透明"/>
+                            <Slider x:Name="SliderCaptionBg" Grid.Row="2" Grid.Column="5" Minimum="0.2" Maximum="1"
+                                    IsSnapToTickEnabled="True" TickFrequency="0.05"/>
+                            <TextBlock Grid.Row="2" Grid.Column="6" Style="{StaticResource SliderValue}"
+                                       Text="{Binding Value, ElementName=SliderCaptionBg, StringFormat=0.00}"/>
+
+                            <Button Grid.Row="4" Grid.ColumnSpan="7" HorizontalAlignment="Left"
+                                    Content="恢复默认文字" Click="ResetSoundRulesClick"/>
+                        </Grid>
+                    </Expander>
 
                     <!-- Event monitor -->
-                    <DockPanel Grid.Row="4" Margin="0,6,0,0">
-                        <Button x:Name="BtnSoundMonitor" DockPanel.Dock="Top" HorizontalAlignment="Left" Padding="10,1"
-                                Content="开始事件监视" Margin="0,0,0,4" Click="SoundMonitorClick"
-                                ToolTip="按当前表格里的规则试运行，内容只留在内存"/>
-                        <ListBox x:Name="LstSoundEvents" Height="70" FontSize="11"/>
-                    </DockPanel>
+                    <Expander Grid.Row="5" Header="事件监视（试运行当前规则）" Margin="0,6,0,0">
+                        <StackPanel Margin="0,8,0,0">
+                            <Button x:Name="BtnSoundMonitor" HorizontalAlignment="Left"
+                                    Content="开始事件监视" Margin="0,0,0,6" Click="SoundMonitorClick"
+                                    ToolTip="按当前表格里的规则试运行，内容只留在内存"/>
+                            <ListBox x:Name="LstSoundEvents" Height="90" FontSize="11"
+                                     BorderBrush="{StaticResource LineBrush}"/>
+                        </StackPanel>
+                    </Expander>
                 </Grid>
             </TabItem>
         </TabControl>
 
-        <!-- Status Text -->
-        <TextBox x:Name="TxtStatus" Grid.Row="2" IsReadOnly="True" TextWrapping="Wrap"
-                 VerticalScrollBarVisibility="Auto" MaxHeight="80"
-                 Background="#F5F5F5" Margin="12,4,12,0"/>
-
-        <!-- Fixed bottom buttons -->
-        <Border Grid.Row="3" Background="White" Padding="12,8">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="TestConnectionBtn" Content="Test Connection" Width="110" Margin="0,0,8,0"
-                        Click="TestConnectionClick"/>
-                <Button Content="Save" Width="75" Margin="0,0,8,0" Click="SaveClick"/>
-                <Button Content="Cancel" Width="75" Click="CancelClick"/>
-            </StackPanel>
+        <!-- Footer -->
+        <Border Grid.Row="2"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="16,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="TxtStatus" Style="{StaticResource StatusMessage}" Margin="0,0,12,0"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="TestConnectionBtn" Content="测试连接" Margin="0,0,8,0"
+                            Click="TestConnectionClick"/>
+                    <Button Content="取消" Margin="0,0,8,0" Click="CancelClick"/>
+                    <Button Content="保存" Style="{StaticResource PrimaryButton}" Padding="20,6" Click="SaveClick"/>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

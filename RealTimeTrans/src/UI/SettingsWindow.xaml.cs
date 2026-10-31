@@ -8,8 +8,8 @@ using RealTimeTrans.Translation;
 namespace RealTimeTrans.UI;
 
 /// <summary>
-/// Settings dialog with an app mode switch and tabs for STT, Translator, Language,
-/// Style, Context, and sound captions (SettingsWindow.SoundCaptions.cs).
+/// Settings dialog with an app mode switch and sidebar pages. Translation mode shows STT, Translator,
+/// Language, Style and Context; sound caption mode shows its own page (SettingsWindow.SoundCaptions.cs).
 /// Supports real connection testing, model download with progress,
 /// and multi-LLM config management. Returns DialogResult=true on save.
 /// </summary>
@@ -549,36 +549,36 @@ public partial class SettingsWindow : Window
         if (RadioCloud.IsChecked == true)
         {
             if (string.IsNullOrWhiteSpace(TxtCloudBaseUrl.Text))
-                errors.Add("Cloud STT Base URL is required.");
+                errors.Add("请填写云端识别的 Base URL。");
             if (string.IsNullOrWhiteSpace(TxtCloudApiKey.Password))
-                errors.Add("Cloud STT API Key is required.");
+                errors.Add("请填写云端识别的 API Key。");
             if (string.IsNullOrWhiteSpace(TxtCloudModel.Text))
-                errors.Add("Cloud STT Model is required.");
+                errors.Add("请填写云端识别的模型。");
         }
         else if (RadioLocal.IsChecked == true)
         {
             var modelName = GetSelectedModelName();
             if (!LocalWhisperService.IsModelDownloaded(modelName))
-                errors.Add($"Whisper model '{modelName}' is not downloaded. Please download it first.");
+                errors.Add($"Whisper 模型 {modelName} 还没下载，请先下载。");
         }
         else if (RadioDeepgram.IsChecked == true)
         {
             if (string.IsNullOrWhiteSpace(TxtDeepgramApiKey.Password))
-                errors.Add("Deepgram API Key is required.");
+                errors.Add("请填写 Deepgram 的 API Key。");
         }
         else if (RadioVosk.IsChecked == true)
         {
             var voskModel = GetSelectedVoskModelName();
             if (!VoskStreamingService.IsModelDownloaded(voskModel))
-                errors.Add($"Vosk model '{voskModel}' is not downloaded. Please download it first.");
+                errors.Add($"Vosk 模型 {voskModel} 还没下载，请先下载。");
         }
 
         if (string.IsNullOrWhiteSpace(TxtTranslatorBaseUrl.Text))
-            errors.Add("Translator Base URL is required.");
+            errors.Add("请填写翻译模型的 Base URL。");
         if (string.IsNullOrWhiteSpace(TxtTranslatorApiKey.Password))
-            errors.Add("Translator API Key is required.");
+            errors.Add("请填写翻译模型的 API Key。");
         if (string.IsNullOrWhiteSpace(TxtTranslatorModel.Text))
-            errors.Add("Translator Model is required.");
+            errors.Add("请填写翻译模型的名称。");
 
         if (errors.Count > 0)
         {
@@ -588,8 +588,9 @@ public partial class SettingsWindow : Window
 
         // Actually test connections
         TestConnectionBtn.IsEnabled = false;
-        TestConnectionBtn.Content = "Testing...";
-        TxtStatus.Text = "Testing STT connection...";
+        TestConnectionBtn.Content = "测试中...";
+        TxtStatus.Text = "正在测试语音识别...";
+        string? sttFailure = null;
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 
@@ -628,20 +629,21 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = $"STT connection failed: {ex.Message}";
+            sttFailure = $"语音识别连接失败: {ex.Message}";
         }
 
         if (!sttOk)
         {
-            TxtStatus.Text = string.IsNullOrWhiteSpace(TxtStatus.Text)
-                ? "STT connection failed."
-                : TxtStatus.Text;
-            TestConnectionBtn.Content = "Test Connection";
+            if (sttFailure != null)
+                TxtStatus.Text = sttFailure;
+            else
+                TxtStatus.Text = "语音识别连接失败。";
+            TestConnectionBtn.Content = "测试连接";
             TestConnectionBtn.IsEnabled = true;
             return;
         }
 
-        TxtStatus.Text = "STT OK. Testing translator...";
+        TxtStatus.Text = "语音识别正常，正在测试翻译模型...";
 
         // Test Translator
         var translatorOk = false;
@@ -655,15 +657,15 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = $"Translator connection failed: {ex.Message}";
+            TxtStatus.Text = $"翻译模型连接失败: {ex.Message}";
         }
 
         if (sttOk && translatorOk)
-            TxtStatus.Text = "All connections OK!";
+            TxtStatus.Text = "全部连接正常。";
         else if (!translatorOk && string.IsNullOrWhiteSpace(TxtStatus.Text))
-            TxtStatus.Text = "Translator connection failed.";
+            TxtStatus.Text = "翻译模型连接失败。";
 
-        TestConnectionBtn.Content = "Test Connection";
+        TestConnectionBtn.Content = "测试连接";
         TestConnectionBtn.IsEnabled = true;
     }
 

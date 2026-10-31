@@ -94,7 +94,7 @@ RealTimeTrans/src/
 
 - Whisper.net 默认只在 exe 旁边找原生库，所以 `NativeLibraries.ConfigureWhisper` 要在启动时设置 `RuntimeOptions.LibraryPath`。它取路径的上级目录再找 `runtimes/<rid>/`，所以要传目录下的文件名，不能传库的真实路径。
 - Vosk 走普通 P/Invoke，运行时能在解压目录找到，不用额外处理。
-- 图标：改 `assets/build_icon.py` 里的图形后运行它，同时更新 `assets/*.svg` 和 `src/app.ico`。24px 及以下用简化版。
+- 图标：`assets/build_icon.py` 里有四种设计（wave、bubble、pixel、wink），`ACTIVE_DESIGN` 决定 `src/app.ico` 用哪个。运行它会更新所有 `assets/icon-*.svg` 和 `app.ico`。24px 及以下用简化版。
 - Linux 上也能交叉编译：加 `-p:EnableWindowsTargeting=true`，exe 的图标和 GUI 子系统都正常。
 
 ## 音效提示模式
@@ -204,7 +204,8 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 
 ### SettingsWindow（设置页面）
 
-顶部选择工作模式，下面是 TabControl：
+顶部选择工作模式，左侧导航（TabControl 改了模板）只显示当前模式用到的页面，底部是状态文字和按钮。样式都定义在 `SettingsWindow.xaml` 的 `Window.Resources` 里，`StaticResource` 必须先定义后引用。
+
 1. **STT**：Cloud API / Local Whisper / Deepgram / Vosk 四种模式切换
 2. **Translator**：多 LLM 配置管理
 3. **Language**：源语言 / 目标语言（ComboBox 下拉选择，非自由输入）

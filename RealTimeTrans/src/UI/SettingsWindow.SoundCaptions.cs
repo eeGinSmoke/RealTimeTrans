@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using Input = System.Windows.Input;
 using RealTimeTrans.Models;
 using RealTimeTrans.SoundCaptions.Core;
@@ -40,6 +41,8 @@ public partial class SettingsWindow
         _soundRules.Clear();
         foreach (var rule in SoundCaptionPresets.MergeWithDefaults(settings.Rules))
             _soundRules.Add(rule.Clone());
+        CollectionViewSource.GetDefaultView(_soundRules).GroupDescriptions
+            .Add(new PropertyGroupDescription(nameof(SoundCaptionRule.CategoryName)));
         GridSoundRules.ItemsSource = _soundRules;
 
         SliderCaptionFontSize.Value = settings.FontSize;
@@ -80,11 +83,18 @@ public partial class SettingsWindow
     private void UpdateModeUi()
     {
         var isSoundMode = RadioModeSoundCaption.IsChecked == true;
+        var translationPages = isSoundMode ? Visibility.Collapsed : Visibility.Visible;
 
-        // Connection tests only mean something for the translation services.
-        TestConnectionBtn.Visibility = isSoundMode ? Visibility.Collapsed : Visibility.Visible;
-        if (isSoundMode)
-            SettingsTabs.SelectedItem = SoundCaptionTab;
+        // Only show what the chosen mode uses. Connection tests only apply to the translation services.
+        TabStt.Visibility = translationPages;
+        TabTranslator.Visibility = translationPages;
+        TabLanguage.Visibility = translationPages;
+        TabStyle.Visibility = translationPages;
+        TabContext.Visibility = translationPages;
+        TestConnectionBtn.Visibility = translationPages;
+        SoundCaptionTab.Visibility = isSoundMode ? Visibility.Visible : Visibility.Collapsed;
+
+        SettingsTabs.SelectedItem = isSoundMode ? SoundCaptionTab : TabStt;
     }
 
     private void SoundChord_PreviewKeyDown(object sender, Input.KeyEventArgs e)
