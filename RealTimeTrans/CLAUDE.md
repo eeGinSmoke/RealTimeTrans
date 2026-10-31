@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-两种互斥的工作模式（`AppConfig.Mode`）：
+两个功能，可以单独运行，也可以同时开启（`AppConfig.Mode`：`Translation`、`SoundCaption`、`Both`）：
 
 - **实时翻译**：捕获 Windows 系统音频，通过语音识别 (STT) + LLM 翻译生成双语字幕，以悬浮窗口显示。
 - **音效提示**：根据键鼠输入和系统事件显示仿 Minecraft 的提示（如 `左键 click-_^`）。这是纯视觉效果，不捕获、不分析音频，也不需要 STT/LLM。
@@ -63,6 +63,7 @@ RealTimeTrans/src/
 ├── Models/
 │   ├── AppConfig.cs            # 配置模型 (JSON 序列化)，含 SourceLangCode/SourceLang/TargetLang
 │   ├── AudioChunk.cs           # 音频切片数据
+│   ├── TextColor.cs            # 字体颜色解析和对比度计算
 │   └── SubtitleSegment.cs      # 一句字幕的状态，以及管线状态
 ├── Services/
 │   ├── ConfigService.cs        # config.json 读写
@@ -86,6 +87,7 @@ RealTimeTrans/src/
     ├── ResizeGeometry.cs       # 边缘缩放的尺寸计算
     ├── SettingsWindow.xaml/cs  # 设置页面（TabControl 多标签），含真实 Test Connection
     ├── SettingsWindow.SoundCaptions.cs # 设置页的音效提示标签
+    ├── TextColorPicker.cs      # 字体颜色选择（色板 + 自定义色值）
     ├── SoundCaptionWindow.xaml/cs  # 音效提示栏，点击穿透、不抢焦点
     └── TrayIcon.cs             # 系统托盘图标和菜单
 ```
@@ -110,6 +112,8 @@ Core Audio 通知（音量、静音、默认设备）
   → SoundCaptionEngine（当前场景的规则：自定义按键优先 → 预设；冷却；方向）
   → SoundCaptionWindow / CaptionBoard（同事件刷新原行，保持一半时长后淡出）
 ```
+
+**和翻译同时运行：** 两者互不依赖。`SwitchMode` 只在翻译要启停时才重启管线，开关音效提示不会打断翻译的连接。暂停和显示/隐藏对正在运行的功能同时生效。
 
 **场景：** `SoundCaptionSettings.Scenes` 里每个场景有自己的规则，默认有“桌面”和“游戏”，托盘菜单可以切换。`SoundCaptionPresets.Normalize` 在启动时把旧版的单一 `Rules` 迁入“桌面”，并补上新增的预设。
 
@@ -209,10 +213,11 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 - **点击复制**：点击字幕条目复制原文+译文到剪贴板，蓝色闪烁反馈（400ms）
 - 工具栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
 - 背景颜色：可配置颜色（5种预设）和透明度
+- 字体颜色：译文和原文分开设置，预设色和自定义 #RRGGBB（`TextColorPicker`）；`TextColor.WorstContrast` 算出太接近背景时，设置页显示提醒
 
 ### SettingsWindow（设置页面）
 
-顶部选择工作模式，左侧导航（TabControl 改了模板）只显示当前模式用到的页面，底部是状态文字和按钮。样式都定义在 `SettingsWindow.xaml` 的 `Window.Resources` 里，`StaticResource` 必须先定义后引用。
+顶部选择工作模式（实时翻译、音效提示、同时开启），左侧导航（TabControl 改了模板）只显示当前模式用到的页面，底部是状态文字和按钮。样式都定义在 `SettingsWindow.xaml` 的 `Window.Resources` 里，`StaticResource` 必须先定义后引用。
 
 1. **STT**：Cloud API / Local Whisper / Deepgram / Vosk 四种模式切换
 2. **Translator**：多 LLM 配置管理
@@ -231,7 +236,7 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 
 ### TrayIcon（系统托盘）
 
-- 右键菜单：显示/隐藏悬浮窗、切换模式、解锁提示栏位置（仅音效模式）、设置、暂停、退出
+- 右键菜单：显示/隐藏悬浮窗、工作模式、解锁提示栏位置和音效场景（音效提示运行时）、设置、暂停、退出
 - `ShowNotification` 已做跨线程调度（`Dispatcher.BeginInvoke`），有 `_disposed` 防护
 
 ## 中英混合

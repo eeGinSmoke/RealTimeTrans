@@ -183,3 +183,87 @@ public class DeepgramEndpointTests
         Assert.DoesNotContain("language_hint", query);
     }
 }
+
+public class AppModeTests
+{
+    [Theory]
+    [InlineData(AppMode.Translation, true, false)]
+    [InlineData(AppMode.SoundCaption, false, true)]
+    [InlineData(AppMode.Both, true, true)]
+    public void Mode_SaysWhatRuns(AppMode mode, bool translation, bool captions)
+    {
+        Assert.Equal(translation, mode.UsesTranslation());
+        Assert.Equal(captions, mode.UsesSoundCaptions());
+    }
+
+    [Fact]
+    public void SavedModeNumbers_KeepTheirMeaning()
+    {
+        Assert.Equal(AppMode.Translation, System.Text.Json.JsonSerializer.Deserialize<AppConfig>("""{"Mode":0}""")!.Mode);
+        Assert.Equal(AppMode.SoundCaption, System.Text.Json.JsonSerializer.Deserialize<AppConfig>("""{"Mode":1}""")!.Mode);
+        Assert.Equal(AppMode.Both, System.Text.Json.JsonSerializer.Deserialize<AppConfig>("""{"Mode":2}""")!.Mode);
+    }
+}
+
+public class TextColorTests
+{
+    [Theory]
+    [InlineData("#FFD54F", "#FFD54F")]
+    [InlineData("ffd54f", "#FFD54F")]
+    [InlineData("  #abc ", "#AABBCC")]
+    public void ValidColors_Normalize(string input, string expected)
+    {
+        Assert.True(TextColor.TryNormalize(input, out var hex));
+        Assert.Equal(expected, hex);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("#FFD5")]
+    [InlineData("#GGGGGG")]
+    [InlineData("red")]
+    public void InvalidColors_AreRejected(string? input) =>
+        Assert.False(TextColor.TryNormalize(input, out _));
+
+    [Fact]
+    public void BadStoredColor_FallsBackToWhite() =>
+        Assert.Equal(((byte)255, (byte)255, (byte)255), TextColor.ToRgb("nonsense"));
+
+    [Fact]
+    public void ToRgb_ReadsEachChannel() =>
+        Assert.Equal(((byte)0x12, (byte)0x34, (byte)0x56), TextColor.ToRgb("#123456"));
+
+    [Theory]
+    [InlineData(1.0)]       // Translated text
+    [InlineData(0xDD / 255.0)] // Original text
+    public void EveryPreset_IsReadableOnTheDefaultBackground(double textAlpha)
+    {
+        foreach (var color in TextColor.Presets)
+        {
+            var contrast = TextColor.WorstContrast(color, textAlpha, "#000000", 0.85, 0.85);
+            Assert.True(contrast >= TextColor.MinReadableContrast, $"{color}: {contrast:0.0}");
+        }
+    }
+
+    [Fact]
+    public void WhiteOriginalTextOnAColoredBackground_IsFlagged() =>
+        Assert.True(TextColor.WorstContrast("#FFFFFF", 0xDD / 255.0, "#B71C1C", 0.85, 0.85) < TextColor.MinReadableContrast);
+
+    [Fact]
+    public void DarkTextOnDarkBackground_IsFlagged() =>
+        Assert.True(TextColor.WorstContrast("#222222", 1.0, "#000000", 0.85, 0.85) < TextColor.MinReadableContrast);
+
+    [Fact]
+    public void WhiteOnBlack_MatchesTheKnownValue()
+    {
+        // A solid box hides the page, so this is plain white on black.
+        Assert.Equal(21.0, TextColor.WorstContrast("#FFFFFF", 1.0, "#000000", 1.0, 1.0), 1);
+    }
+
+    [Fact]
+    public void WhiteTextOnWhitePage_WithNoBox_HasNoContrast()
+    {
+        Assert.Equal(1.0, TextColor.WorstContrast("#FFFFFF", 1.0, "#000000", 0.0, 1.0), 1);
+    }
+}

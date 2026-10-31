@@ -528,6 +528,9 @@
                             <RadioButton x:Name="RadioModeSoundCaption" Content="音效提示" GroupName="AppMode"
                                          Style="{StaticResource Segment}"
                                          Checked="AppModeChanged"/>
+                            <RadioButton x:Name="RadioModeBoth" Content="同时开启" GroupName="AppMode"
+                                         Style="{StaticResource Segment}"
+                                         Checked="AppModeChanged"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -795,7 +798,18 @@
                                                Text="{Binding Value, ElementName=SliderMaxEntries}"/>
                                 </Grid>
 
-                                <CheckBox x:Name="ChkTransparentIdle" Margin="0,0,0,14"
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="译文颜色" Margin="0,0,0,6"/>
+                                <WrapPanel x:Name="PickerTranslatedColor" Margin="0,0,0,10"/>
+
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="原文颜色" Margin="0,0,0,6"/>
+                                <WrapPanel x:Name="PickerOriginalColor" Margin="0,0,0,6"/>
+
+                                <TextBlock x:Name="TxtColorWarning" Style="{StaticResource Warning}"
+                                           Margin="0,0,0,10" Visibility="Collapsed"
+                                           Text="⚠ 字体颜色和背景太接近，可能看不清。"/>
+
+                                <CheckBox x:Name="ChkTransparentIdle" Margin="0,4,0,14"
+                                          Click="ColorOptionChanged"
                                           Content="鼠标移开时隐藏窗口背景（每行字幕保留深色底框）"/>
 
                                 <TextBlock Style="{StaticResource FieldLabel}" Text="背景颜色" Margin="0,0,0,6"/>
@@ -1023,6 +1037,8 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="8"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="8"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
                             <TextBlock Style="{StaticResource SliderLabel}" Text="字号"/>
@@ -1049,7 +1065,10 @@
                             <TextBlock Grid.Row="2" Grid.Column="6" Style="{StaticResource SliderValue}"
                                        Text="{Binding Value, ElementName=SliderCaptionBg, StringFormat=0.00}"/>
 
-                            <Button Grid.Row="4" Grid.ColumnSpan="7" HorizontalAlignment="Left"
+                            <TextBlock Grid.Row="4" Style="{StaticResource SliderLabel}" Text="文字颜色"/>
+                            <WrapPanel x:Name="PickerCaptionColor" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="6"/>
+
+                            <Button Grid.Row="6" Grid.ColumnSpan="7" HorizontalAlignment="Left"
                                     Content="恢复此场景的默认规则" Click="ResetSoundRulesClick"/>
                         </Grid>
                     </Expander>

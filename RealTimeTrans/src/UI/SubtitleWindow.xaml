@@ -176,7 +176,7 @@
                                   SelectionChanged="ContextComboBox_SelectionChanged"/>
                         <Button x:Name="SwitchModeButton"
                                 Content="&#xE767;"
-                                ToolTip="切换到音效提示"
+                                ToolTip="开关音效提示（可和翻译同时运行）"
                                 Style="{StaticResource OverlayButtonStyle}"
                                 Click="SwitchModeButton_Click"
                                 Margin="0,0,4,0"/>

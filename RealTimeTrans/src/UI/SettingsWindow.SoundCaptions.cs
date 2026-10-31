@@ -30,6 +30,7 @@ public partial class SettingsWindow
     private readonly List<SoundCaptionScene> _soundScenes = new();
     private SoundCaptionScene? _currentSoundScene;
     private bool _suppressSoundSceneChanged;
+    private TextColorPicker? _captionColorPicker;
     private KeyChord? _pendingChord;
     private SoundCaptionEngine? _monitorEngine;
     private bool _isSoundMonitoring;
@@ -49,6 +50,8 @@ public partial class SettingsWindow
 
         RefreshSoundSceneList();
         LoadSoundScene(_soundScenes.FirstOrDefault(s => s.Name == settings.ActiveScene) ?? _soundScenes[0]);
+
+        _captionColorPicker = new TextColorPicker(PickerCaptionColor, (Style)FindResource("Swatch"), settings.TextColor);
 
         SliderCaptionFontSize.Value = settings.FontSize;
         SliderCaptionSeconds.Value = settings.DisplaySeconds;
@@ -185,6 +188,7 @@ public partial class SettingsWindow
         target.Scenes = _soundScenes.Select(s => s.Clone()).ToList();
         target.ActiveScene = _currentSoundScene?.Name ?? string.Empty;
         target.Rules = null;
+        target.TextColor = _captionColorPicker!.Value;
         target.FontSize = SliderCaptionFontSize.Value;
         target.DisplaySeconds = SliderCaptionSeconds.Value;
         target.MaxRows = (int)SliderCaptionRows.Value;
@@ -200,8 +204,8 @@ public partial class SettingsWindow
 
     private void UpdateModeUi()
     {
-        var isSoundMode = RadioModeSoundCaption.IsChecked == true;
-        var translationPages = isSoundMode ? Visibility.Collapsed : Visibility.Visible;
+        var mode = GetSelectedMode();
+        var translationPages = mode.UsesTranslation() ? Visibility.Visible : Visibility.Collapsed;
 
         // Only show what the chosen mode uses. Connection tests only apply to the translation services.
         TabStt.Visibility = translationPages;
@@ -210,9 +214,11 @@ public partial class SettingsWindow
         TabStyle.Visibility = translationPages;
         TabContext.Visibility = translationPages;
         TestConnectionBtn.Visibility = translationPages;
-        SoundCaptionTab.Visibility = isSoundMode ? Visibility.Visible : Visibility.Collapsed;
+        SoundCaptionTab.Visibility = mode.UsesSoundCaptions() ? Visibility.Visible : Visibility.Collapsed;
 
-        SettingsTabs.SelectedItem = isSoundMode ? SoundCaptionTab : TabStt;
+        // Keep the current page if it is still there.
+        if (SettingsTabs.SelectedItem is not TabItem { Visibility: Visibility.Visible })
+            SettingsTabs.SelectedItem = mode.UsesTranslation() ? TabStt : SoundCaptionTab;
     }
 
     private void SoundChord_PreviewKeyDown(object sender, Input.KeyEventArgs e)

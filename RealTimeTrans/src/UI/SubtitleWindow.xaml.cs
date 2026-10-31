@@ -37,7 +37,10 @@ public partial class SubtitleWindow : Window
     // With the window background gone, each row needs its own dark box: white text on a white page
     // has no contrast at all, and no shadow fixes that. This depth keeps text readable on any page,
     // even if the background opacity slider is set lower.
-    private const double MinRowBackingOpacity = 0.85;
+    internal const double MinRowBackingOpacity = 0.85;
+
+    internal const byte OriginalTextAlpha = 0xDD;
+    private const byte PendingTextAlpha = 0xBB;
 
     // Extra rows kept while the user reads back, so old rows don't vanish under the cursor.
     private const int ScrollbackWhileReading = 50;
@@ -45,8 +48,8 @@ public partial class SubtitleWindow : Window
     private readonly DispatcherTimer _hideControlTimer;
     private readonly DispatcherTimer _geometryTimer;
     private readonly DispatcherTimer _levelTimer;
-    private double _originalFontSize = 12.0;
-    private double _translatedFontSize = 16.0;
+    private SegmentRow.RowStyle _rowStyle = new(
+        12.0, 16.0, Media.Brushes.White, Media.Brushes.White, Media.Brushes.White);
     private int _maxEntries = 5;
 
     // Confirmed rows, oldest first. Ids only grow, so an unknown Id at or below the last one
@@ -134,6 +137,12 @@ public partial class SubtitleWindow : Window
         _levelTimer.Start();
     }
 
+    private static Media.Brush TextBrush(string color, byte alpha)
+    {
+        var (r, g, b) = TextColor.ToRgb(color);
+        return new Media.SolidColorBrush(Media.Color.FromArgb(alpha, r, g, b));
+    }
+
     private void PlaceWindow(AppConfig config)
     {
         if (config.SubtitleWidth is >= 300)
@@ -186,8 +195,7 @@ public partial class SubtitleWindow : Window
         ClearInterim();
         foreach (var row in _rows.Where(r => r.Segment.State == SegmentState.Translating))
         {
-            row.Update(row.Segment with { State = SegmentState.Failed, Error = "已中断" },
-                _originalFontSize, _translatedFontSize);
+            row.Update(row.Segment with { State = SegmentState.Failed, Error = "已中断" }, _rowStyle);
         }
     }
 
@@ -220,7 +228,7 @@ public partial class SubtitleWindow : Window
             TrimRows();
         }
 
-        row.Update(segment, _originalFontSize, _translatedFontSize);
+        row.Update(segment, _rowStyle);
     }
 
     private void TrimRows()
@@ -281,17 +289,17 @@ public partial class SubtitleWindow : Window
         {
             _interimStable = new Run
             {
-                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xDD, 0xFF, 0xFF, 0xFF)),
+                Foreground = _rowStyle.Original,
             };
             _interimChanging = new Run
             {
-                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xBB, 0xFF, 0xFF, 0xFF)),
+                Foreground = _rowStyle.Pending,
                 FontStyle = FontStyles.Italic,
             };
 
             _interimBlock = new TextBlock
             {
-                FontSize = _originalFontSize,
+                FontSize = _rowStyle.OriginalFontSize,
                 TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Left,
             };
@@ -484,8 +492,12 @@ public partial class SubtitleWindow : Window
             return;
         }
 
-        _originalFontSize = config.OriginalFontSize;
-        _translatedFontSize = config.TranslatedFontSize;
+        _rowStyle = new SegmentRow.RowStyle(
+            config.OriginalFontSize,
+            config.TranslatedFontSize,
+            TextBrush(config.SubtitleOriginalColor, OriginalTextAlpha),
+            TextBrush(config.SubtitleTranslatedColor, 0xFF),
+            TextBrush(config.SubtitleOriginalColor, PendingTextAlpha));
         _maxEntries = Math.Max(1, config.SubtitleMaxEntries);
         Opacity = config.SubtitleOpacity;
 
@@ -517,9 +529,13 @@ public partial class SubtitleWindow : Window
         UpdateChrome();
 
         foreach (var row in _rows)
-            row.Update(row.Segment, _originalFontSize, _translatedFontSize);
+            row.Update(row.Segment, _rowStyle);
         if (_interimBlock != null)
-            _interimBlock.FontSize = _originalFontSize;
+        {
+            _interimBlock.FontSize = _rowStyle.OriginalFontSize;
+            _interimStable!.Foreground = _rowStyle.Original;
+            _interimChanging!.Foreground = _rowStyle.Pending;
+        }
         TrimRows();
 
         // Only the first time: later config changes keep wherever the user put the window.
@@ -794,8 +810,13 @@ public partial class SubtitleWindow : Window
     /// <summary>One sentence: the original above its translation, which changes with the segment's state.</summary>
     private sealed class SegmentRow
     {
-        private static readonly Media.Brush OriginalBrush = Frozen(0xDD, 0xFF, 0xFF, 0xFF);
-        private static readonly Media.Brush PendingBrush = Frozen(0xBB, 0xFF, 0xFF, 0xFF);
+        public sealed record RowStyle(
+            double OriginalFontSize,
+            double TranslatedFontSize,
+            Media.Brush Original,
+            Media.Brush Translated,
+            Media.Brush Pending);
+
         private static readonly Media.Brush FailedBrush = Frozen(0xFF, 0xFF, 0xB7, 0x4D);
 
         private readonly TextBlock _original;
@@ -819,7 +840,6 @@ public partial class SubtitleWindow : Window
             _original = new TextBlock
             {
                 Text = segment.Original,
-                Foreground = OriginalBrush,
                 TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Left,
                 Margin = new Thickness(0, 0, 0, 2),
@@ -845,10 +865,11 @@ public partial class SubtitleWindow : Window
             };
         }
 
-        public void Update(SubtitleSegment segment, double originalFontSize, double translatedFontSize)
+        public void Update(SubtitleSegment segment, RowStyle style)
         {
             Segment = segment;
-            _original.FontSize = originalFontSize;
+            _original.FontSize = style.OriginalFontSize;
+            _original.Foreground = style.Original;
             _original.Visibility = IsSameText ? Visibility.Collapsed : Visibility.Visible;
 
             if (segment.State == SegmentState.Failed)
@@ -857,16 +878,16 @@ public partial class SubtitleWindow : Window
                 _translated.ToolTip = segment.Error;
                 _translated.Foreground = FailedBrush;
                 _translated.FontWeight = FontWeights.Normal;
-                _translated.FontSize = originalFontSize;
+                _translated.FontSize = style.OriginalFontSize;
                 return;
             }
 
             var isWaiting = segment.Translated.Length == 0;
             _translated.Text = isWaiting ? "..." : segment.Translated;
             _translated.ToolTip = null;
-            _translated.Foreground = isWaiting ? PendingBrush : Media.Brushes.White;
+            _translated.Foreground = isWaiting ? style.Pending : style.Translated;
             _translated.FontWeight = FontWeights.SemiBold;
-            _translated.FontSize = translatedFontSize;
+            _translated.FontSize = style.TranslatedFontSize;
         }
 
         private static Media.Brush Frozen(byte a, byte r, byte g, byte b)

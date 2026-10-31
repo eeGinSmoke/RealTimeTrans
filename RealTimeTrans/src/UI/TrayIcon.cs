@@ -13,11 +13,11 @@ public class TrayIcon : IDisposable
     private TaskbarIcon? _icon;
     private Icon? _appIcon;
     private bool _disposed;
-    private System.Windows.Controls.MenuItem? _switchModeItem;
+    private readonly Dictionary<AppMode, System.Windows.Controls.MenuItem> _modeItems = new();
     private System.Windows.Controls.MenuItem? _captionLockItem;
     private System.Windows.Controls.MenuItem? _sceneMenu;
 
-    public event Action? SwitchMode;
+    public event Action<AppMode>? SwitchMode;
     public event Action? ToggleCaptionLock;
     public event Action<string>? SwitchScene;
     public event Action? ShowSettings;
@@ -38,9 +38,20 @@ public class TrayIcon : IDisposable
         subtitleItem.Click += (_, _) => ToggleSubtitle?.Invoke();
         menu.Items.Add(subtitleItem);
 
-        _switchModeItem = new System.Windows.Controls.MenuItem();
-        _switchModeItem.Click += (_, _) => SwitchMode?.Invoke();
-        menu.Items.Add(_switchModeItem);
+        var modeMenu = new System.Windows.Controls.MenuItem { Header = "工作模式" };
+        foreach (var (mode, label) in new[]
+                 {
+                     (AppMode.Translation, "实时翻译"),
+                     (AppMode.SoundCaption, "音效提示"),
+                     (AppMode.Both, "同时开启"),
+                 })
+        {
+            var item = new System.Windows.Controls.MenuItem { Header = label };
+            item.Click += (_, _) => SwitchMode?.Invoke(mode);
+            _modeItems[mode] = item;
+            modeMenu.Items.Add(item);
+        }
+        menu.Items.Add(modeMenu);
 
         _captionLockItem = new System.Windows.Controls.MenuItem { Header = "解锁/锁定提示栏位置" };
         _captionLockItem.Click += (_, _) => ToggleCaptionLock?.Invoke();
@@ -72,16 +83,12 @@ public class TrayIcon : IDisposable
     /// </summary>
     public void SetMode(AppMode mode)
     {
-        if (_switchModeItem != null)
-        {
-            _switchModeItem.Header = mode == AppMode.Translation
-                ? "切换到音效提示"
-                : "切换到实时翻译";
-        }
+        foreach (var (itemMode, item) in _modeItems)
+            item.IsChecked = itemMode == mode;
 
         if (_captionLockItem != null)
         {
-            _captionLockItem.Visibility = mode == AppMode.SoundCaption
+            _captionLockItem.Visibility = mode.UsesSoundCaptions()
                 ? System.Windows.Visibility.Visible
                 : System.Windows.Visibility.Collapsed;
         }

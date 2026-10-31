@@ -123,16 +123,16 @@ public partial class App : System.Windows.Application
 
     // Sound captions work without any STT or LLM setup.
     private static bool NeedsTranslationSetup(AppMode mode) =>
-        mode == AppMode.Translation && !Config.IsConfigured;
+        mode.UsesTranslation() && !Config.IsConfigured;
 
     private void StartActiveMode()
     {
         _trayIcon?.SetMode(Config.Mode);
         _trayIcon?.SetScenes(Config.SoundCaptions.Scenes.Select(s => s.Name), Config.SoundCaptions.ActiveScene);
 
-        if (Config.Mode == AppMode.SoundCaption)
+        if (Config.Mode.UsesSoundCaptions())
             StartSoundCaptions();
-        else
+        if (Config.Mode.UsesTranslation())
             StartTranslation();
     }
 
@@ -140,29 +140,54 @@ public partial class App : System.Windows.Application
     {
         _soundCaptions = new SoundCaptionController(_soundEventMonitor, Config.SoundCaptions);
         _soundCaptions.SettingsRequested += (_, _) => ShowSettings(forceOpen: false);
-        _soundCaptions.SwitchModeRequested += (_, _) => SwitchMode();
+        _soundCaptions.SwitchModeRequested += (_, _) => SwitchMode(AppMode.Translation);
         _soundCaptions.PositionSaved += (_, _) => ConfigService.Save(Config);
         _soundCaptions.Start();
     }
 
     /// <summary>
-    /// Flips between translation and sound captions. Translation may still need its first-time
-    /// setup, in which case the choice only takes effect if the settings dialog is saved.
+    /// Changes what runs. Translation may still need its first-time setup, in which case the
+    /// choice only takes effect if the settings dialog is saved. Sound captions turn on and off
+    /// without touching a running translation, which would drop its connection and unfinished rows.
     /// </summary>
-    private void SwitchMode()
+    private void SwitchMode(AppMode target)
     {
-        if (_isExiting || _isRestarting) return;
+        if (_isExiting || _isRestarting || Config.Mode == target) return;
 
-        var target = Config.Mode == AppMode.Translation ? AppMode.SoundCaption : AppMode.Translation;
         if (NeedsTranslationSetup(target))
         {
             ShowSettings(forceOpen: false, preselectedMode: target);
             return;
         }
 
+        var translationChanges = Config.Mode.UsesTranslation() != target.UsesTranslation();
         Config.Mode = target;
         ConfigService.Save(Config);
-        RestartActiveMode();
+
+        if (translationChanges)
+        {
+            RestartActiveMode();
+        }
+        else
+        {
+            RestartSoundCaptions();
+            _trayIcon?.SetMode(target);
+        }
+    }
+
+    private void RestartSoundCaptions()
+    {
+        _soundCaptions?.Dispose();
+        _soundCaptions = null;
+
+        if (Config.Mode.UsesSoundCaptions())
+        {
+            StartSoundCaptions();
+
+            // Pausing covers everything that runs, so stay in step with a paused translation.
+            if (_pipeline?.IsPaused == true)
+                _soundCaptions!.Pause();
+        }
     }
 
     private void SwitchScene(string name)
@@ -171,7 +196,8 @@ public partial class App : System.Windows.Application
 
         Config.SoundCaptions.ActiveScene = name;
         ConfigService.Save(Config);
-        RestartActiveMode();
+        _trayIcon?.SetScenes(Config.SoundCaptions.Scenes.Select(s => s.Name), name);
+        RestartSoundCaptions();
     }
 
     private void ToggleCaptionLock()
@@ -276,7 +302,8 @@ public partial class App : System.Windows.Application
         _subtitleWindow.SettingsRequested += (_, _) => ShowSettings(forceOpen: false);
         _subtitleWindow.PauseToggled += (_, _) => TogglePause();
         _subtitleWindow.ExitRequested += (_, _) => ExitApp();
-        _subtitleWindow.SwitchModeRequested += (_, _) => SwitchMode();
+        _subtitleWindow.SwitchModeRequested += (_, _) =>
+            SwitchMode(Config.Mode == AppMode.Both ? AppMode.Translation : AppMode.Both);
         _subtitleWindow.ContextChanged += (_, contextName) =>
         {
             if (_isExiting || _isRestarting) return;
@@ -459,7 +486,7 @@ public partial class App : System.Windows.Application
             var oldCaptions = _soundCaptions;
 
             // Staying in translation keeps the window; leaving translation closes it.
-            var oldWindow = Config.Mode == AppMode.Translation ? null : _subtitleWindow;
+            var oldWindow = Config.Mode.UsesTranslation() ? null : _subtitleWindow;
             if (oldWindow != null)
                 _subtitleWindow = null;
 
@@ -496,20 +523,22 @@ public partial class App : System.Windows.Application
     {
         if (_isExiting || _isRestarting) return;
 
-        if (_soundCaptions != null)
-        {
-            _soundCaptions.ToggleVisible();
-            return;
-        }
-
-        var win = _subtitleWindow;
-        if (win == null) return;
+        var subtitle = _subtitleWindow;
+        var captions = _soundCaptions;
 
         try
         {
-            if (win.IsVisible) win.Hide();
-            else win.Show();
-            _subtitleHiddenByUser = !win.IsVisible;
+            // Everything running shows or hides together.
+            var show = !(subtitle?.IsVisible ?? captions?.IsVisible ?? true);
+
+            if (subtitle != null)
+            {
+                if (show) subtitle.Show();
+                else subtitle.Hide();
+                _subtitleHiddenByUser = !show;
+            }
+
+            captions?.SetVisible(show);
         }
         catch { }
     }
@@ -518,32 +547,29 @@ public partial class App : System.Windows.Application
     {
         if (_isExiting || _isRestarting) return;
 
-        if (_soundCaptions != null)
-        {
-            // The overlay is click-through and may be empty, so confirm from the tray.
-            if (_soundCaptions.IsPaused)
-            {
-                _soundCaptions.Resume();
-                _trayIcon?.ShowNotification("RealTimeTrans", "音效提示已继续");
-            }
-            else
-            {
-                _soundCaptions.Pause();
-                _trayIcon?.ShowNotification("RealTimeTrans", "音效提示已暂停");
-            }
-            return;
-        }
-
         var pipeline = _pipeline;
-        if (pipeline == null) return;
+        var captions = _soundCaptions;
 
         try
         {
-            // The pipeline publishes its status, and the subtitle window's pause button follows it.
-            if (pipeline.IsPaused)
-                pipeline.Resume();
+            // Everything running pauses together. The pipeline publishes its status, and the subtitle
+            // window's pause button follows it.
+            var pause = !(pipeline?.IsPaused ?? captions?.IsPaused ?? true);
+
+            if (pause)
+            {
+                pipeline?.Pause();
+                captions?.Pause();
+            }
             else
-                pipeline.Pause();
+            {
+                pipeline?.Resume();
+                captions?.Resume();
+            }
+
+            // The caption overlay is click-through and may be empty, so confirm from the tray.
+            if (pipeline == null && captions != null)
+                _trayIcon?.ShowNotification("RealTimeTrans", pause ? "音效提示已暂停" : "音效提示已继续");
         }
         catch { }
     }

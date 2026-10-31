@@ -42,6 +42,8 @@ public class AppConfig
     public string SubtitleBgColor { get; set; } = "#000000";
     public double SubtitleBgOpacity { get; set; } = 0.67;
     public double SubtitleBottomMargin { get; set; } = 50.0;
+    public string SubtitleTranslatedColor { get; set; } = TextColor.Default;
+    public string SubtitleOriginalColor { get; set; } = TextColor.Default;
     public int SubtitleMaxEntries { get; set; } = 5;
     public bool SubtitleTransparentWhenIdle { get; set; } = true;
 
@@ -69,12 +71,20 @@ public class AppConfig
 }
 
 /// <summary>
-/// What the app does while running. The two modes are mutually exclusive.
+/// What the app does while running. Saved as a number, so only add to the end.
 /// </summary>
 public enum AppMode
 {
     Translation,
-    SoundCaption
+    SoundCaption,
+    Both
+}
+
+public static class AppModeExtensions
+{
+    public static bool UsesTranslation(this AppMode mode) => mode != AppMode.SoundCaption;
+
+    public static bool UsesSoundCaptions(this AppMode mode) => mode != AppMode.Translation;
 }
 
 /// <summary>

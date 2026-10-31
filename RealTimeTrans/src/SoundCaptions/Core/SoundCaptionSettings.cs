@@ -22,6 +22,7 @@ public class SoundCaptionSettings
     public double DisplaySeconds { get; set; } = 3.0;
     public int MaxRows { get; set; } = 8;
     public double BackgroundOpacity { get; set; } = 0.65;
+    public string TextColor { get; set; } = "#FFFFFF";
 
     // Bottom-right corner of the overlay on screen; null means the default corner of the primary monitor.
     public double? AnchorRight { get; set; }

@@ -17,6 +17,8 @@ namespace RealTimeTrans.UI;
 public partial class SettingsWindow : Window
 {
     private readonly AppConfig _original;
+    private TextColorPicker? _translatedColorPicker;
+    private TextColorPicker? _originalColorPicker;
     private static readonly string[] VoskModelKeys = VoskStreamingService.ModelDescriptions.Keys.ToArray();
 
     // Language list: (DisplayName, ISO 639-1 Code)
@@ -102,8 +104,13 @@ public partial class SettingsWindow : Window
         {
             PopulateFields(Result);
             PopulateSoundCaptions(Result.SoundCaptions);
-            RadioModeSoundCaption.IsChecked = (preselectedMode ?? Result.Mode) == AppMode.SoundCaption;
-            RadioModeTranslation.IsChecked = RadioModeSoundCaption.IsChecked != true;
+            var modeRadio = (preselectedMode ?? Result.Mode) switch
+            {
+                AppMode.SoundCaption => RadioModeSoundCaption,
+                AppMode.Both => RadioModeBoth,
+                _ => RadioModeTranslation,
+            };
+            modeRadio.IsChecked = true;
             UpdateModeUi();
         }
         catch (Exception ex)
@@ -124,6 +131,12 @@ public partial class SettingsWindow : Window
 
     private void PopulateFields(AppConfig config)
     {
+        var swatchStyle = (Style)FindResource("Swatch");
+        _translatedColorPicker = new TextColorPicker(PickerTranslatedColor, swatchStyle, config.SubtitleTranslatedColor);
+        _originalColorPicker = new TextColorPicker(PickerOriginalColor, swatchStyle, config.SubtitleOriginalColor);
+        _translatedColorPicker.Changed += UpdatePreview;
+        _originalColorPicker.Changed += UpdatePreview;
+
         RadioCloud.IsChecked = config.SttProvider == SttProviderType.Cloud;
         RadioLocal.IsChecked = config.SttProvider == SttProviderType.Local;
         RadioDeepgram.IsChecked = config.SttProvider == SttProviderType.StreamingDeepgram;
@@ -695,7 +708,7 @@ public partial class SettingsWindow : Window
         if (!CommitSoundRuleEdits())
             return;
 
-        var mode = RadioModeSoundCaption.IsChecked == true ? AppMode.SoundCaption : AppMode.Translation;
+        var mode = GetSelectedMode();
 
         // Start from a copy so fields this dialog doesn't edit survive saving.
         var result = _original.Clone();
@@ -726,10 +739,12 @@ public partial class SettingsWindow : Window
         result.SubtitleBgOpacity = Math.Round(SliderBgOpacity.Value, 2);
         result.SubtitleMaxEntries = (int)SliderMaxEntries.Value;
         result.SubtitleTransparentWhenIdle = ChkTransparentIdle.IsChecked == true;
+        result.SubtitleTranslatedColor = _translatedColorPicker!.Value;
+        result.SubtitleOriginalColor = _originalColorPicker!.Value;
         result.SkipTranslationForTargetLanguage = ChkSkipTargetLanguage.IsChecked == true;
 
         // Saving in sound caption mode says nothing about whether translation has been set up.
-        result.IsConfigured = _original.IsConfigured || mode == AppMode.Translation;
+        result.IsConfigured = _original.IsConfigured || mode.UsesTranslation();
 
         ApplySoundCaptionForm(result.SoundCaptions);
 
@@ -853,6 +868,41 @@ public partial class SettingsWindow : Window
         if (parent != null)
             parent.Background = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromArgb(alpha, color.R, color.G, color.B));
+
+        if (_translatedColorPicker != null && _originalColorPicker != null)
+        {
+            PreviewTranslated.Foreground = TextColorBrush(_translatedColorPicker.Value, 0xFF);
+            PreviewOriginal.Foreground = TextColorBrush(_originalColorPicker.Value, SubtitleWindow.OriginalTextAlpha);
+            UpdateColorWarning();
+        }
+    }
+
+    private static System.Windows.Media.Brush TextColorBrush(string hex, byte alpha)
+    {
+        var (r, g, b) = TextColor.ToRgb(hex);
+        return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(alpha, r, g, b));
+    }
+
+    private void UpdateColorWarning()
+    {
+        var background = GetSelectedBgColorHex();
+        var backgroundAlpha = ChkTransparentIdle.IsChecked == true
+            ? Math.Max(SliderBgOpacity.Value, SubtitleWindow.MinRowBackingOpacity)
+            : SliderBgOpacity.Value;
+
+        var lowest = Math.Min(
+            TextColor.WorstContrast(_translatedColorPicker!.Value, 1.0, background, backgroundAlpha, SliderOpacity.Value),
+            TextColor.WorstContrast(_originalColorPicker!.Value, SubtitleWindow.OriginalTextAlpha / 255.0, background, backgroundAlpha, SliderOpacity.Value));
+
+        TxtColorWarning.Visibility = lowest < TextColor.MinReadableContrast ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ColorOptionChanged(object sender, RoutedEventArgs e) => UpdatePreview();
+
+    private AppMode GetSelectedMode()
+    {
+        if (RadioModeSoundCaption.IsChecked == true) return AppMode.SoundCaption;
+        return RadioModeBoth.IsChecked == true ? AppMode.Both : AppMode.Translation;
     }
 
     private System.Windows.Media.Color GetSelectedBgColor()

@@ -4,6 +4,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Input = System.Windows.Input;
 using Media = System.Windows.Media;
+using RealTimeTrans.Models;
 using RealTimeTrans.SoundCaptions.Core;
 using RealTimeTrans.SoundCaptions.Native;
 
@@ -28,6 +29,7 @@ public partial class SoundCaptionWindow : Window
     private readonly DispatcherTimer _fadeTimer;
     private readonly Dictionary<CaptionRow, RowView> _views = new();
     private readonly Media.Brush _rowBackground;
+    private readonly Media.Brush _textBrush;
 
     private IntPtr _hwnd;
     private bool _isUnlocked;
@@ -48,6 +50,10 @@ public partial class SoundCaptionWindow : Window
         var alpha = (byte)(Math.Clamp(settings.BackgroundOpacity, 0, 1) * 255);
         _rowBackground = new Media.SolidColorBrush(Media.Color.FromArgb(alpha, 0, 0, 0));
         _rowBackground.Freeze();
+
+        var (red, green, blue) = TextColor.ToRgb(settings.TextColor);
+        _textBrush = new Media.SolidColorBrush(Media.Color.FromRgb(red, green, blue));
+        _textBrush.Freeze();
 
         // A coarse timer keeps the layered window from repainting every frame over a running game.
         // It only runs while there are rows to fade.
@@ -148,7 +154,7 @@ public partial class SoundCaptionWindow : Window
         {
             if (!_views.TryGetValue(row, out var view))
             {
-                view = new RowView(_settings.FontSize, _rowBackground);
+                view = new RowView(_settings.FontSize, _rowBackground, _textBrush);
                 _views[row] = view;
                 RowsPanel.Children.Add(view.Root);
             }
@@ -184,11 +190,11 @@ public partial class SoundCaptionWindow : Window
 
         public Border Root { get; }
 
-        public RowView(double fontSize, Media.Brush background)
+        public RowView(double fontSize, Media.Brush background, Media.Brush foreground)
         {
-            _left = CreateText("<", fontSize);
-            _text = CreateText(string.Empty, fontSize);
-            _right = CreateText(">", fontSize);
+            _left = CreateText("<", fontSize, foreground);
+            _text = CreateText(string.Empty, fontSize, foreground);
+            _right = CreateText(">", fontSize, foreground);
 
             _text.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
             _text.Margin = new Thickness(10, 0, 10, 0);
@@ -220,12 +226,12 @@ public partial class SoundCaptionWindow : Window
             Root.Opacity = opacity;
         }
 
-        private static TextBlock CreateText(string text, double fontSize) => new()
+        private static TextBlock CreateText(string text, double fontSize, Media.Brush foreground) => new()
         {
             Text = text,
             FontSize = fontSize,
             FontFamily = new Media.FontFamily("Microsoft YaHei UI"),
-            Foreground = Media.Brushes.White,
+            Foreground = foreground,
             VerticalAlignment = VerticalAlignment.Center,
         };
     }

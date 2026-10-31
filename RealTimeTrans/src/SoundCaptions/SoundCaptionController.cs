@@ -65,10 +65,12 @@ public sealed class SoundCaptionController : IDisposable
 
     public void Resume() => IsPaused = false;
 
-    public void ToggleVisible()
+    public bool IsVisible => _window.IsVisible;
+
+    public void SetVisible(bool visible)
     {
-        if (_window.IsVisible) _window.Hide();
-        else _window.Show();
+        if (visible) _window.Show();
+        else _window.Hide();
     }
 
     public void ToggleUnlocked() => _window.SetUnlocked(!_window.IsUnlocked);
