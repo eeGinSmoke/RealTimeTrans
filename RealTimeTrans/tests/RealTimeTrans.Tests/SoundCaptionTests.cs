@@ -19,7 +19,7 @@ public class EngineTests
     public void LeftClick_ShowsDefaultCaptionWithKaomoji()
     {
         var caption = DefaultEngine().Process(new SoundEvent(SoundEventKind.MouseLeft), 0);
-        Assert.Equal("左键 click^_^", caption?.Text);
+        Assert.Equal("左键 click-_^", caption?.Text);
     }
 
     [Fact]
@@ -28,7 +28,7 @@ public class EngineTests
         var engine = DefaultEngine();
         var a = engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, 0x41), 0);
         var b = engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, 0x42), 1000);
-        Assert.Equal("键盘 咔嗒^v^", a?.Text);
+        Assert.Equal("键盘 咔嗒o_o", a?.Text);
         Assert.Equal(a?.Text, b?.Text);
         Assert.Equal(a?.RuleId, b?.RuleId);
     }
@@ -102,7 +102,7 @@ public class EngineTests
     public void ChordWithMissingModifier_FallsBackToPreset()
     {
         var engine = DefaultEngine(KeyRule("Ctrl+C", "复制"));
-        Assert.Equal("键盘 咔嗒^v^", engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, VkC), 0)?.Text);
+        Assert.Equal("键盘 咔嗒o_o", engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, VkC), 0)?.Text);
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public class EngineTests
     {
         var rule = KeyRule("W", "脚步声");
         rule.Enabled = false;
-        Assert.Equal("键盘 咔嗒^v^", DefaultEngine(rule).Process(new SoundEvent(SoundEventKind.KeyboardKey, VkW), 0)?.Text);
+        Assert.Equal("键盘 咔嗒o_o", DefaultEngine(rule).Process(new SoundEvent(SoundEventKind.KeyboardKey, VkW), 0)?.Text);
     }
 
     [Theory]
@@ -321,6 +321,21 @@ public class ConfigTests
     }
 
     [Fact]
+    public void LeftAndRightClick_WinkTheMatchingEye()
+    {
+        var rules = SoundCaptionPresets.CreateDefaultRules();
+        Assert.EndsWith("-_^", rules.Single(r => r.Kind == SoundEventKind.MouseLeft).Text);
+        Assert.EndsWith("^_-", rules.Single(r => r.Kind == SoundEventKind.MouseRight).Text);
+    }
+
+    [Fact]
+    public void EveryPreset_HasItsOwnText()
+    {
+        var texts = SoundCaptionPresets.CreateDefaultRules().Select(r => r.Text).ToList();
+        Assert.Equal(texts.Count, texts.Distinct().Count());
+    }
+
+    [Fact]
     public void WindowAndMenuPresets_AreOffByDefault()
     {
         foreach (var rule in SoundCaptionPresets.CreateDefaultRules())
@@ -399,7 +414,7 @@ public class ConfigTests
 
         var rules = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(json)!.SoundCaptions.Rules;
         Assert.Equal(config.SoundCaptions.Rules.Count, rules.Count);
-        Assert.Equal("左键 click^_^", rules.Single(r => r.Kind == SoundEventKind.MouseLeft).Text);
+        Assert.Equal("左键 click-_^", rules.Single(r => r.Kind == SoundEventKind.MouseLeft).Text);
         var custom = rules.Single(r => r.Kind == null);
         Assert.Equal("Ctrl+C", custom.KeyChord);
         Assert.Equal(CaptionDirection.Right, custom.Direction);
