@@ -58,6 +58,12 @@ public class TranslationPipeline : IDisposable
     public string TargetLang { get; set; } = "Chinese";
     public string? TranslationContext { get; set; }
 
+    public string? SourceLangCode { get; set; }
+    public string? TargetLangCode { get; set; }
+
+    /// <summary>Sentences already in the target language are shown directly, with no LLM call.</summary>
+    public bool SkipTranslationForTargetLanguage { get; set; }
+
     /// <summary>Streaming results are ignored for this long after connecting.</summary>
     public TimeSpan StreamingWarmup { get; set; } = TimeSpan.Zero;
 
@@ -358,9 +364,23 @@ public class TranslationPipeline : IDisposable
             return;
         }
 
+        if (ShowDirectlyIfInTargetLanguage(result.Text))
+            return;
+
         // Emit the row here, in arrival order, before any translation work can reorder things.
         var segment = StartSegment(result.Text);
         _ = Task.Run(() => TranslateSegmentAsync(segment));
+    }
+
+    private bool ShowDirectlyIfInTargetLanguage(string text)
+    {
+        if (!SkipTranslationForTargetLanguage ||
+            TargetLanguageText.NeedsTranslation(text, TargetLangCode, SourceLangCode))
+            return false;
+
+        SegmentChanged?.Invoke(new SubtitleSegment(
+            Interlocked.Increment(ref s_lastSegmentId), text, text, SegmentState.Done));
+        return true;
     }
 
     private bool TryClaimNewText(string text)
@@ -479,7 +499,7 @@ public class TranslationPipeline : IDisposable
                     SetRecognizing(false);
                 }
 
-                if (string.IsNullOrWhiteSpace(text) || !TryClaimNewText(text))
+                if (string.IsNullOrWhiteSpace(text) || !TryClaimNewText(text) || ShowDirectlyIfInTargetLanguage(text))
                     continue;
 
                 await TranslateSegmentAsync(StartSegment(text));

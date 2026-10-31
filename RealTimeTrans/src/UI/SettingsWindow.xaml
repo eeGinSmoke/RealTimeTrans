@@ -721,6 +721,11 @@
                                 <TextBlock Style="{StaticResource FieldLabel}" Text="目标语言（翻译输出）"/>
                                 <ComboBox x:Name="CmbTargetLang"/>
 
+                                <CheckBox x:Name="ChkSkipTargetLanguage" Margin="0,14,0,4"
+                                          Content="句子已经是目标语言时直接显示，不调用翻译"/>
+                                <TextBlock Style="{StaticResource FootNote}"
+                                           Text="比如目标语言是中文时，中文句子（夹几个英文词也算）立刻显示，英文句子才交给翻译模型。又快又省钱。目标语言是法语、德语时不生效，因为靠文字分不清。"/>
+
                                 <TextBlock x:Name="TxtLangWarning" Style="{StaticResource Warning}"
                                            Margin="0,10,0,0" Visibility="Collapsed"/>
                             </StackPanel>
@@ -789,6 +794,9 @@
                                     <TextBlock Grid.Column="2" Style="{StaticResource SliderValue}"
                                                Text="{Binding Value, ElementName=SliderMaxEntries}"/>
                                 </Grid>
+
+                                <CheckBox x:Name="ChkTransparentIdle" Margin="0,0,0,14"
+                                          Content="鼠标移开时隐藏背景（像歌词一样只留带描边的文字）"/>
 
                                 <TextBlock Style="{StaticResource FieldLabel}" Text="背景颜色" Margin="0,0,0,6"/>
                                 <WrapPanel x:Name="BgColorPanel" Margin="0,0,0,12">
@@ -923,8 +931,29 @@
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Style="{StaticResource PageTitle}" Text="音效提示"/>
-                    <TextBlock Grid.Row="1" Style="{StaticResource PageHint}"
-                               Text="按键鼠和系统事件显示仿 Minecraft 的提示，不分析真实音频。普通按键不显示具体字母，按键内容不会写入硬盘或上传。"/>
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Style="{StaticResource PageHint}"
+                                   Text="按键鼠和系统事件显示仿 Minecraft 的提示，不分析真实音频。普通按键不显示具体字母，按键内容不会写入硬盘或上传。"/>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="场景" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="CmbSoundScene" Grid.Column="1"
+                                      ToolTip="每个场景有自己的一套规则，运行中可以从托盘菜单切换"
+                                      SelectionChanged="SoundSceneSelectionChanged"/>
+                            <TextBox x:Name="TxtSoundSceneName" Grid.Column="2" Margin="8,0,0,0"
+                                     ToolTip="场景名称" LostFocus="SoundSceneNameLostFocus"/>
+                            <Button Grid.Column="3" Content="+" Padding="11,5" Margin="8,0,0,0"
+                                    ToolTip="复制当前场景为新场景" Click="NewSoundSceneClick"/>
+                            <Button Grid.Column="4" Content="-" Padding="12,5" Margin="4,0,0,0"
+                                    ToolTip="删除场景" Click="DeleteSoundSceneClick"/>
+                        </Grid>
+                    </StackPanel>
 
                     <DataGrid x:Name="GridSoundRules" Grid.Row="2"
                               AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
@@ -966,7 +995,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="按键" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBox x:Name="TxtSoundChord" Grid.Column="1" IsReadOnly="True" IsReadOnlyCaretVisible="False"
-                                     ToolTip="点这里后按下想设置的按键或组合键"
+                                     ToolTip="点这里后按下想设置的按键或组合键，Shift、Ctrl 也可以单独设置"
                                      PreviewKeyDown="SoundChord_PreviewKeyDown"
                                      InputMethod.IsInputMethodEnabled="False"/>
                             <TextBlock Grid.Column="2" Text="文字" VerticalAlignment="Center" Margin="10,0,6,0"/>
@@ -1021,7 +1050,7 @@
                                        Text="{Binding Value, ElementName=SliderCaptionBg, StringFormat=0.00}"/>
 
                             <Button Grid.Row="4" Grid.ColumnSpan="7" HorizontalAlignment="Left"
-                                    Content="恢复默认文字" Click="ResetSoundRulesClick"/>
+                                    Content="恢复此场景的默认规则" Click="ResetSoundRulesClick"/>
                         </Grid>
                     </Expander>
 

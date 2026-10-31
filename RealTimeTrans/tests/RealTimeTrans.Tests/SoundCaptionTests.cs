@@ -385,35 +385,43 @@ public class ConfigTests
             SoundCaptions = new SoundCaptionSettings
             {
                 AnchorRight = 800,
-                Rules = { new SoundCaptionRule { KeyChord = "W", Text = "脚步声", Direction = CaptionDirection.Left } },
+                Scenes =
+                {
+                    new SoundCaptionScene
+                    {
+                        Name = "x",
+                        Rules = { new SoundCaptionRule { KeyChord = "W", Text = "脚步声", Direction = CaptionDirection.Left } },
+                    },
+                },
             },
         };
 
         var clone = config.Clone();
-        clone.SoundCaptions.Rules[0].Text = "changed";
+        clone.SoundCaptions.Scenes[0].Rules[0].Text = "changed";
 
         Assert.Equal(AppMode.SoundCaption, clone.Mode);
         Assert.Equal(123, clone.SubtitleBottomMargin);
         Assert.Equal(800, clone.SoundCaptions.AnchorRight);
-        Assert.Equal(CaptionDirection.Left, clone.SoundCaptions.Rules[0].Direction);
-        Assert.Equal("脚步声", config.SoundCaptions.Rules[0].Text);
+        Assert.Equal(CaptionDirection.Left, clone.SoundCaptions.Scenes[0].Rules[0].Direction);
+        Assert.Equal("脚步声", config.SoundCaptions.Scenes[0].Rules[0].Text);
     }
 
     [Fact]
     public void Rules_RoundTripThroughJson_StoredByName()
     {
         var config = new AppConfig();
-        config.SoundCaptions.Rules = SoundCaptionPresets.MergeWithDefaults(new[]
+        var saved = SoundCaptionPresets.MergeWithDefaults(new[]
         {
             new SoundCaptionRule { KeyChord = "Ctrl+C", Text = "复制", Direction = CaptionDirection.Right },
         });
+        config.SoundCaptions.Scenes.Add(new SoundCaptionScene { Name = "x", Rules = saved });
 
         var json = System.Text.Json.JsonSerializer.Serialize(config);
         Assert.Contains("\"MouseLeft\"", json);
         Assert.Contains("\"FollowCursor\"", json);
 
-        var rules = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(json)!.SoundCaptions.Rules;
-        Assert.Equal(config.SoundCaptions.Rules.Count, rules.Count);
+        var rules = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(json)!.SoundCaptions.Scenes[0].Rules;
+        Assert.Equal(saved.Count, rules.Count);
         Assert.Equal("左键 click-_^", rules.Single(r => r.Kind == SoundEventKind.MouseLeft).Text);
         var custom = rules.Single(r => r.Kind == null);
         Assert.Equal("Ctrl+C", custom.KeyChord);
@@ -427,6 +435,147 @@ public class ConfigTests
             """{"SttProvider":2,"SubtitleLeft":10,"IsConfigured":true}""")!;
         Assert.Equal(AppMode.Translation, config.Mode);
         Assert.Equal(SttProviderType.StreamingDeepgram, config.SttProvider);
-        Assert.Empty(config.SoundCaptions.Rules);
+        Assert.Empty(config.SoundCaptions.Scenes);
+    }
+}
+
+public class SceneTests
+{
+    private const int VkW = 0x57;
+    private const int VkShift = 0x10;
+
+    [Fact]
+    public void FirstRun_HasDesktopAndGameScenes_DesktopActive()
+    {
+        var settings = new SoundCaptionSettings();
+        SoundCaptionPresets.Normalize(settings);
+
+        Assert.Equal(new[] { "桌面", "游戏" }, settings.Scenes.Select(s => s.Name));
+        Assert.Equal("桌面", settings.ActiveScene);
+        Assert.Contains(settings.ActiveRules, r => r.Text == "左键 click-_^");
+    }
+
+    [Fact]
+    public void OldSingleListConfig_MovesIntoTheDesktopScene_KeepingEdits()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize<SoundCaptionSettings>(
+            """{"Rules":[{"Kind":"MouseLeft","Text":"改过的","Enabled":false},{"KeyChord":"W","Text":"脚步声"}]}""")!;
+
+        SoundCaptionPresets.Normalize(settings);
+
+        var desktop = settings.Scenes.Single(s => s.Name == "桌面").Rules;
+        Assert.Equal("改过的", desktop.Single(r => r.Kind == SoundEventKind.MouseLeft).Text);
+        Assert.Contains(desktop, r => r.KeyChord == "W");
+        Assert.Null(settings.Rules);
+        Assert.DoesNotContain("\"Rules\":null", System.Text.Json.JsonSerializer.Serialize(settings));
+    }
+
+    [Fact]
+    public void Normalize_DoesNotBringBackADeletedScene_AndFixesABadActiveName()
+    {
+        var settings = new SoundCaptionSettings
+        {
+            ActiveScene = "gone",
+            Scenes = { new SoundCaptionScene { Name = "mine" } },
+        };
+
+        SoundCaptionPresets.Normalize(settings);
+
+        Assert.Equal("mine", Assert.Single(settings.Scenes).Name);
+        Assert.Equal("mine", settings.ActiveScene);
+        Assert.NotEmpty(settings.Scenes[0].Rules);
+    }
+
+    [Theory]
+    [InlineData(0x57, KeyModifiers.None, "前进")]
+    [InlineData(0x41, KeyModifiers.None, "左移")]
+    [InlineData(0x53, KeyModifiers.None, "后退")]
+    [InlineData(0x44, KeyModifiers.None, "右移")]
+    [InlineData(0x20, KeyModifiers.None, "跳跃")]
+    [InlineData(VkShift, KeyModifiers.Shift, "冲刺")]
+    [InlineData(0x11, KeyModifiers.Ctrl, "下蹲")]
+    [InlineData(0x1B, KeyModifiers.None, "菜单")]
+    [InlineData(0x31, KeyModifiers.None, "主武器")]
+    public void GameScene_NamesTheAction(int virtualKey, KeyModifiers modifiers, string action)
+    {
+        var engine = new SoundCaptionEngine(SoundCaptionPresets.CreateGameRules());
+        var kind = virtualKey == 0x20 ? SoundEventKind.KeySpace : SoundEventKind.KeyboardKey;
+
+        var caption = engine.Process(new SoundEvent(kind, virtualKey, modifiers), 0);
+
+        Assert.StartsWith(action, caption?.Text);
+    }
+
+    [Fact]
+    public void GameScene_MovingKeysStillFireWhileSprinting()
+    {
+        var engine = new SoundCaptionEngine(SoundCaptionPresets.CreateGameRules());
+        var caption = engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, VkW, KeyModifiers.Shift), 0);
+        Assert.StartsWith("前进", caption?.Text);
+    }
+
+    [Fact]
+    public void GameScene_AAndDPointTheirWay()
+    {
+        var engine = new SoundCaptionEngine(SoundCaptionPresets.CreateGameRules());
+        Assert.Equal(CaptionDirection.Left, engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, 0x41), 0)?.Direction);
+        Assert.Equal(CaptionDirection.Right, engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, 0x44), 0)?.Direction);
+    }
+
+    [Fact]
+    public void GameScene_UnboundKeysAndDesktopEventsStayQuiet()
+    {
+        var engine = new SoundCaptionEngine(SoundCaptionPresets.CreateGameRules());
+        Assert.Null(engine.Process(new SoundEvent(SoundEventKind.KeyboardKey, 0x5A), 0));
+        Assert.Null(engine.Process(new SoundEvent(SoundEventKind.KeyEnter, 0x0D), 0));
+        Assert.Null(engine.Process(new SoundEvent(SoundEventKind.VolumeChanged), 0));
+        Assert.Null(engine.Process(new SoundEvent(SoundEventKind.TaskbarFlash), 0));
+    }
+
+    [Fact]
+    public void GameScene_MouseButtonsHaveGameMeanings()
+    {
+        var engine = new SoundCaptionEngine(SoundCaptionPresets.CreateGameRules());
+        Assert.StartsWith("开火", engine.Process(new SoundEvent(SoundEventKind.MouseLeft, CursorFraction: 0.1), 0)?.Text);
+        Assert.Equal(CaptionDirection.None, engine.Process(new SoundEvent(SoundEventKind.MouseRight, CursorFraction: 0.1), 0)?.Direction);
+    }
+
+    [Fact]
+    public void GameScene_MonitorReceivesKeyboardEvenWithGenericKeysOff()
+    {
+        var kinds = SoundCaptionPresets.RequiredKinds(SoundCaptionPresets.CreateGameRules());
+        Assert.Contains(SoundEventKind.KeyboardKey, kinds);
+        Assert.Contains(SoundEventKind.KeySpace, kinds);
+        Assert.DoesNotContain(SoundEventKind.VolumeChanged, kinds);
+    }
+
+    [Fact]
+    public void Reset_RestoresTheSceneDefaults_AndKeepsUserKeys()
+    {
+        var current = SoundCaptionPresets.CreateGameRules();
+        current.Single(r => r.KeyChord == "W").Text = "改过的";
+        current.Add(new SoundCaptionRule { KeyChord = "Z", Text = "我的按键" });
+
+        var reset = SoundCaptionPresets.ResetRules("游戏", current);
+
+        Assert.StartsWith("前进", reset.Single(r => r.KeyChord == "W").Text);
+        Assert.Equal("我的按键", reset.Single(r => r.KeyChord == "Z").Text);
+        Assert.Single(reset, r => r.KeyChord == "W");
+
+        var desktop = SoundCaptionPresets.ResetRules("桌面", current);
+        Assert.Equal("左键 click-_^", desktop.Single(r => r.Kind == SoundEventKind.MouseLeft).Text);
+        Assert.True(desktop.Single(r => r.Kind == SoundEventKind.KeyboardKey).Enabled);
+    }
+
+    [Theory]
+    [InlineData("Shift", KeyModifiers.None, VkShift)]
+    [InlineData("Ctrl", KeyModifiers.None, 0x11)]
+    [InlineData("Alt", KeyModifiers.None, 0x12)]
+    [InlineData("Ctrl+Shift", KeyModifiers.Ctrl, VkShift)]
+    public void ModifierKeys_CanBeBoundOnTheirOwn(string text, KeyModifiers modifiers, int virtualKey)
+    {
+        Assert.True(KeyChord.TryParse(text, out var chord));
+        Assert.Equal(new KeyChord(modifiers, virtualKey), chord);
+        Assert.Equal(text, chord.ToString());
     }
 }

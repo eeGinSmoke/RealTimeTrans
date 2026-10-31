@@ -26,7 +26,10 @@ public partial class SettingsWindow
     };
 
     private readonly SoundEventMonitor _soundEventMonitor;
-    private readonly ObservableCollection<SoundCaptionRule> _soundRules = new();
+    private readonly ObservableCollection<SoundCaptionRule> _soundRules = new(); // The scene on screen
+    private readonly List<SoundCaptionScene> _soundScenes = new();
+    private SoundCaptionScene? _currentSoundScene;
+    private bool _suppressSoundSceneChanged;
     private KeyChord? _pendingChord;
     private SoundCaptionEngine? _monitorEngine;
     private bool _isSoundMonitoring;
@@ -38,17 +41,129 @@ public partial class SettingsWindow
             .ToList();
 
         // Edit copies, so Cancel leaves the live rules untouched.
-        _soundRules.Clear();
-        foreach (var rule in SoundCaptionPresets.MergeWithDefaults(settings.Rules))
-            _soundRules.Add(rule.Clone());
+        _soundScenes.AddRange(settings.Scenes.Select(s => s.Clone()));
+
         CollectionViewSource.GetDefaultView(_soundRules).GroupDescriptions
             .Add(new PropertyGroupDescription(nameof(SoundCaptionRule.CategoryName)));
         GridSoundRules.ItemsSource = _soundRules;
+
+        RefreshSoundSceneList();
+        LoadSoundScene(_soundScenes.FirstOrDefault(s => s.Name == settings.ActiveScene) ?? _soundScenes[0]);
 
         SliderCaptionFontSize.Value = settings.FontSize;
         SliderCaptionSeconds.Value = settings.DisplaySeconds;
         SliderCaptionRows.Value = settings.MaxRows;
         SliderCaptionBg.Value = settings.BackgroundOpacity;
+    }
+
+    private void RefreshSoundSceneList()
+    {
+        _suppressSoundSceneChanged = true;
+        CmbSoundScene.Items.Clear();
+        foreach (var scene in _soundScenes)
+            CmbSoundScene.Items.Add(scene.Name);
+        if (_currentSoundScene != null)
+            CmbSoundScene.SelectedIndex = _soundScenes.IndexOf(_currentSoundScene);
+        _suppressSoundSceneChanged = false;
+    }
+
+    private void LoadSoundScene(SoundCaptionScene scene)
+    {
+        _currentSoundScene = scene;
+
+        _soundRules.Clear();
+        foreach (var rule in scene.Rules)
+            _soundRules.Add(rule.Clone());
+
+        TxtSoundSceneName.Text = scene.Name;
+
+        _suppressSoundSceneChanged = true;
+        CmbSoundScene.SelectedIndex = _soundScenes.IndexOf(scene);
+        _suppressSoundSceneChanged = false;
+    }
+
+    private void StoreCurrentSoundScene()
+    {
+        if (_currentSoundScene != null)
+            _currentSoundScene.Rules = _soundRules.Select(r => r.Clone()).ToList();
+    }
+
+    private void SoundSceneSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSoundSceneChanged || CmbSoundScene.SelectedIndex < 0)
+            return;
+
+        if (!CommitSoundRuleEdits())
+        {
+            _suppressSoundSceneChanged = true;
+            CmbSoundScene.SelectedIndex = _soundScenes.IndexOf(_currentSoundScene!);
+            _suppressSoundSceneChanged = false;
+            return;
+        }
+
+        StopSoundMonitor();
+        StoreCurrentSoundScene();
+        LoadSoundScene(_soundScenes[CmbSoundScene.SelectedIndex]);
+    }
+
+    private void SoundSceneNameLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_currentSoundScene == null)
+            return;
+
+        var name = TxtSoundSceneName.Text.Trim();
+        if (name == _currentSoundScene.Name)
+            return;
+
+        if (name.Length == 0 || _soundScenes.Any(s => s.Name == name))
+        {
+            TxtStatus.Text = name.Length == 0 ? "场景名称不能为空。" : $"已经有叫“{name}”的场景了。";
+            TxtSoundSceneName.Text = _currentSoundScene.Name;
+            return;
+        }
+
+        _currentSoundScene.Name = name;
+        RefreshSoundSceneList();
+    }
+
+    private void NewSoundSceneClick(object sender, RoutedEventArgs e)
+    {
+        if (!CommitSoundRuleEdits())
+            return;
+
+        StopSoundMonitor();
+        StoreCurrentSoundScene();
+
+        var number = _soundScenes.Count + 1;
+        while (_soundScenes.Any(s => s.Name == $"场景 {number}"))
+            number++;
+
+        var scene = _currentSoundScene!.Clone();
+        scene.Name = $"场景 {number}";
+        _soundScenes.Add(scene);
+
+        _currentSoundScene = scene;
+        RefreshSoundSceneList();
+        LoadSoundScene(scene);
+    }
+
+    private void DeleteSoundSceneClick(object sender, RoutedEventArgs e)
+    {
+        if (_soundScenes.Count <= 1)
+        {
+            TxtStatus.Text = "至少要保留一个场景。";
+            return;
+        }
+
+        StopSoundMonitor();
+        GridSoundRules.CancelEdit();
+
+        var index = _soundScenes.IndexOf(_currentSoundScene!);
+        _soundScenes.RemoveAt(index);
+
+        _currentSoundScene = _soundScenes[Math.Min(index, _soundScenes.Count - 1)];
+        RefreshSoundSceneList();
+        LoadSoundScene(_currentSoundScene);
     }
 
     private bool CommitSoundRuleEdits()
@@ -66,7 +181,10 @@ public partial class SettingsWindow
 
     private void ApplySoundCaptionForm(SoundCaptionSettings target)
     {
-        target.Rules = _soundRules.Select(r => r.Clone()).ToList();
+        StoreCurrentSoundScene();
+        target.Scenes = _soundScenes.Select(s => s.Clone()).ToList();
+        target.ActiveScene = _currentSoundScene?.Name ?? string.Empty;
+        target.Rules = null;
         target.FontSize = SliderCaptionFontSize.Value;
         target.DisplaySeconds = SliderCaptionSeconds.Value;
         target.MaxRows = (int)SliderCaptionRows.Value;
@@ -102,9 +220,7 @@ public partial class SettingsWindow
         e.Handled = true;
 
         var key = e.Key == Input.Key.System ? e.SystemKey : e.Key;
-        if (key is Input.Key.LeftCtrl or Input.Key.RightCtrl or Input.Key.LeftShift or Input.Key.RightShift
-            or Input.Key.LeftAlt or Input.Key.RightAlt or Input.Key.LWin or Input.Key.RWin
-            or Input.Key.ImeProcessed or Input.Key.None)
+        if (key is Input.Key.LWin or Input.Key.RWin or Input.Key.ImeProcessed or Input.Key.None)
             return;
 
         var modifiers = KeyModifiers.None;
@@ -114,7 +230,16 @@ public partial class SettingsWindow
         if (wpfModifiers.HasFlag(Input.ModifierKeys.Alt)) modifiers |= KeyModifiers.Alt;
         if (wpfModifiers.HasFlag(Input.ModifierKeys.Windows)) modifiers |= KeyModifiers.Win;
 
-        var chord = new KeyChord(modifiers, Input.KeyInterop.VirtualKeyFromKey(key));
+        // A modifier can be bound on its own (Shift to sprint). Pressing a key next replaces it with the combination.
+        var (virtualKey, own) = key switch
+        {
+            Input.Key.LeftShift or Input.Key.RightShift => (0x10, KeyModifiers.Shift),
+            Input.Key.LeftCtrl or Input.Key.RightCtrl => (0x11, KeyModifiers.Ctrl),
+            Input.Key.LeftAlt or Input.Key.RightAlt => (0x12, KeyModifiers.Alt),
+            _ => (Input.KeyInterop.VirtualKeyFromKey(key), KeyModifiers.None),
+        };
+
+        var chord = new KeyChord(modifiers & ~own, virtualKey);
         _pendingChord = chord;
         TxtSoundChord.Text = chord.ToString();
     }
@@ -171,10 +296,9 @@ public partial class SettingsWindow
         if (!CommitSoundRuleEdits())
             return;
 
-        // Custom key rules are the user's own, so only presets go back to default.
-        var customRules = _soundRules.Where(r => r.Kind == null).ToList();
+        var rules = SoundCaptionPresets.ResetRules(_currentSoundScene?.Name ?? string.Empty, _soundRules.ToList());
         _soundRules.Clear();
-        foreach (var rule in SoundCaptionPresets.CreateDefaultRules().Concat(customRules))
+        foreach (var rule in rules)
             _soundRules.Add(rule);
     }
 

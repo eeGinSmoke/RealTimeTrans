@@ -7,6 +7,42 @@ namespace RealTimeTrans.SoundCaptions.Core;
 /// </summary>
 public static class SoundCaptionPresets
 {
+    public const string DesktopSceneName = "桌面";
+    public const string GameSceneName = "游戏";
+
+    // Game scene: what mouse buttons do in a typical shooter.
+    private static readonly Dictionary<SoundEventKind, string> GameMouseTexts = new()
+    {
+        [SoundEventKind.MouseLeft] = "开火 砰(>_o)",
+        [SoundEventKind.MouseRight] = "瞄准 咔(-_o)",
+        [SoundEventKind.MouseMiddle] = "标记 叮(o_o)",
+        [SoundEventKind.MouseSide] = "快捷 嗒(^_^)",
+        [SoundEventKind.MouseWheel] = "切换武器 咔哒(@_@)",
+    };
+
+    // Game scene: common PC game key bindings. A first version meant to be edited.
+    private static readonly (string Chord, string Text, CaptionDirection Direction)[] GameKeys =
+    {
+        ("W", "前进 哒哒(^_^)", CaptionDirection.None),
+        ("A", "左移 哒哒(<_<)", CaptionDirection.Left),
+        ("S", "后退 哒哒(v_v)", CaptionDirection.None),
+        ("D", "右移 哒哒(>_>)", CaptionDirection.Right),
+        ("Space", "跳跃 咻\\(^o^)/", CaptionDirection.None),
+        ("Shift", "冲刺 呼(>_<)", CaptionDirection.None),
+        ("Ctrl", "下蹲 窸窣(._.)", CaptionDirection.None),
+        ("E", "交互 咔哒(o_o)", CaptionDirection.None),
+        ("F", "使用 叮(^_^)b", CaptionDirection.None),
+        ("R", "换弹 咔嚓(-_-)", CaptionDirection.None),
+        ("Q", "技能 唰(*o*)", CaptionDirection.None),
+        ("G", "投掷 嗖(O_O)", CaptionDirection.None),
+        ("Tab", "查看 哗(o_O)", CaptionDirection.None),
+        ("M", "地图 唰(=_=)", CaptionDirection.None),
+        ("Esc", "菜单 嗒(-_-)", CaptionDirection.None),
+        ("1", "主武器 咔哒(^_^)", CaptionDirection.None),
+        ("2", "副武器 咔哒(^o^)", CaptionDirection.None),
+        ("3", "近战 唰(>_<)", CaptionDirection.None),
+    };
+
     private sealed record Preset(
         SoundEventKind Kind,
         string Category,
@@ -61,6 +97,72 @@ public static class SoundCaptionPresets
     public static string EventName(SoundEventKind kind) => ByKind[kind].EventName;
 
     public static List<SoundCaptionRule> CreateDefaultRules() => Presets.Select(ToRule).ToList();
+
+    /// <summary>
+    /// Only the bound keys and mouse buttons speak in a game: ordinary keys and desktop events would be noise.
+    /// </summary>
+    public static List<SoundCaptionRule> CreateGameRules()
+    {
+        var rules = CreateDefaultRules();
+        foreach (var rule in rules)
+        {
+            if (GameMouseTexts.TryGetValue(rule.Kind!.Value, out var text))
+            {
+                rule.Text = text;
+                rule.Direction = CaptionDirection.None;
+            }
+            else
+            {
+                rule.Enabled = false;
+            }
+        }
+
+        rules.AddRange(GameKeys.Select(key => new SoundCaptionRule
+        {
+            KeyChord = key.Chord,
+            Text = key.Text,
+            Direction = key.Direction,
+            CooldownMs = 30,
+        }));
+        return rules;
+    }
+
+    /// <summary>
+    /// Moves older single-list configs into scenes, makes sure both built-in scenes exist on first run,
+    /// and fills in any preset added since the config was saved. Deleted scenes stay deleted.
+    /// </summary>
+    public static void Normalize(SoundCaptionSettings settings)
+    {
+        if (settings.Scenes.Count == 0)
+        {
+            settings.Scenes.Add(new SoundCaptionScene
+            {
+                Name = DesktopSceneName,
+                Rules = MergeWithDefaults(settings.Rules),
+            });
+            settings.Scenes.Add(new SoundCaptionScene { Name = GameSceneName, Rules = CreateGameRules() });
+        }
+        else
+        {
+            foreach (var scene in settings.Scenes)
+                scene.Rules = MergeWithDefaults(scene.Rules);
+        }
+
+        settings.Rules = null;
+        if (settings.Scenes.All(s => s.Name != settings.ActiveScene))
+            settings.ActiveScene = settings.Scenes[0].Name;
+    }
+
+    /// <summary>
+    /// Restores a scene's built-in rules. Key rules the user added stay, so nothing they wrote is lost.
+    /// </summary>
+    public static List<SoundCaptionRule> ResetRules(string sceneName, IEnumerable<SoundCaptionRule> current)
+    {
+        var defaults = sceneName == GameSceneName ? CreateGameRules() : CreateDefaultRules();
+        var builtInChords = defaults.Where(r => r.Kind == null).Select(r => r.KeyChord).ToHashSet();
+        defaults.AddRange(current.Where(r => r.Kind == null && !builtInChords.Contains(r.KeyChord)));
+        return defaults;
+    }
 
     /// <summary>
     /// Returns rules in preset order followed by custom rules, keeping the user's edits and

@@ -46,7 +46,9 @@ public class CloudWhisperService : ISttService
         content.Add(fileContent, "file", "audio.wav");
 
         content.Add(new StringContent(_model), "model");
-        content.Add(new StringContent(_language), "language");
+        // The API auto-detects when no language is sent, and it rejects "auto" as a language code.
+        if (_language is not ("auto" or "multi"))
+            content.Add(new StringContent(_language), "language");
 
         var response = await _http.PostAsync($"{_baseUrl}/v1/audio/transcriptions", content, ct);
         var responseBody = await response.Content.ReadAsStringAsync(ct);

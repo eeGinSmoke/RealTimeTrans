@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using RealTimeTrans.Models;
+using RealTimeTrans.Pipeline;
 using RealTimeTrans.SoundCaptions.Native;
 using RealTimeTrans.STT;
 using RealTimeTrans.Translation;
@@ -24,6 +25,7 @@ public partial class SettingsWindow : Window
     {
         ("English", "en"),
         ("中文 (Chinese)", "zh"),
+        ("中英混合 (Chinese + English)", TargetLanguageText.MixedSourceCode),
         ("日本語 (Japanese)", "ja"),
         ("한국어 (Korean)", "ko"),
         ("Français (French)", "fr"),
@@ -195,6 +197,8 @@ public partial class SettingsWindow : Window
         SliderOpacity.Value = config.SubtitleOpacity;
         LblOpacity.Text = config.SubtitleOpacity.ToString("0.00");
         SliderMaxEntries.Value = config.SubtitleMaxEntries;
+        ChkTransparentIdle.IsChecked = config.SubtitleTransparentWhenIdle;
+        ChkSkipTargetLanguage.IsChecked = config.SkipTranslationForTargetLanguage;
 
         // Background color
         BgBlack.IsChecked = config.SubtitleBgColor == "#000000";
@@ -464,16 +468,18 @@ public partial class SettingsWindow : Window
 
         var langCode = GetSelectedSourceLangCode();
         var isVosk = RadioVosk.IsChecked == true;
+        var isMixed = langCode == TargetLanguageText.MixedSourceCode;
 
+        string? warning = null;
         if (isVosk && !VoskSupportedLangs.Contains(langCode))
-        {
-            TxtLangWarning.Text = $"⚠ Vosk 仅支持中文和英文识别。当前选择的语言 ({GetSelectedSourceLangDisplay()}) 可能无法正常工作。建议切换到 English 或中文，或使用其他 STT 提供商。";
-            TxtLangWarning.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            TxtLangWarning.Visibility = Visibility.Collapsed;
-        }
+            warning = $"⚠ Vosk 仅支持中文和英文识别，一次只能用一种。当前选择的语言 ({GetSelectedSourceLangDisplay()}) 可能无法正常工作。建议切换到 English 或中文，或使用其他 STT 提供商。";
+        else if (isMixed && RadioDeepgram.IsChecked == true)
+            warning = "中英混合会自动使用 Deepgram 的 nova-3 多语言模型，不受上面填写的模型影响。";
+        else if (isMixed)
+            warning = "⚠ Whisper 每段只判断一种语言，同一句里中英混说时效果可能较差。混说场景建议用 Deepgram。";
+
+        TxtLangWarning.Text = warning ?? string.Empty;
+        TxtLangWarning.Visibility = warning != null ? Visibility.Visible : Visibility.Collapsed;
 
         // Vosk panel language hint
         if (TxtVoskLangHint != null)
@@ -719,6 +725,8 @@ public partial class SettingsWindow : Window
         result.SubtitleBgColor = GetSelectedBgColorHex();
         result.SubtitleBgOpacity = Math.Round(SliderBgOpacity.Value, 2);
         result.SubtitleMaxEntries = (int)SliderMaxEntries.Value;
+        result.SubtitleTransparentWhenIdle = ChkTransparentIdle.IsChecked == true;
+        result.SkipTranslationForTargetLanguage = ChkSkipTargetLanguage.IsChecked == true;
 
         // Saving in sound caption mode says nothing about whether translation has been set up.
         result.IsConfigured = _original.IsConfigured || mode == AppMode.Translation;

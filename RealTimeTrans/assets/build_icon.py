@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 ICO_PATH = ROOT.parent / "src" / "app.ico"
 
-ACTIVE_DESIGN = "wave"
+ACTIVE_DESIGN = "wink"
 
 VIEWBOX = 256
 WHITE = (255, 255, 255)

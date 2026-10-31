@@ -1,0 +1,185 @@
+using RealTimeTrans.Models;
+using RealTimeTrans.Pipeline;
+using RealTimeTrans.STT;
+using RealTimeTrans.UI;
+using Xunit;
+
+namespace RealTimeTrans.Tests;
+
+public class ResizeGeometryTests
+{
+    private static readonly PixelRect Start = new(100, 200, 800, 300);
+
+    private static PixelRect Drag(ResizeEdge edge, int dx, int dy) =>
+        ResizeGeometry.Compute(Start, edge, dx, dy, 300, 60);
+
+    [Fact]
+    public void RightAndBottom_GrowWithoutMoving() =>
+        Assert.Equal(new PixelRect(100, 200, 850, 330), Drag(ResizeEdge.Right | ResizeEdge.Bottom, 50, 30));
+
+    [Fact]
+    public void LeftAndTop_MoveTheCorner_AndKeepTheOppositeEdges()
+    {
+        var r = Drag(ResizeEdge.Left | ResizeEdge.Top, -50, -30);
+        Assert.Equal(new PixelRect(50, 170, 850, 330), r);
+        Assert.Equal(Start.X + Start.Width, r.X + r.Width);
+        Assert.Equal(Start.Y + Start.Height, r.Y + r.Height);
+    }
+
+    [Fact]
+    public void SingleEdge_IgnoresTheOtherAxis() =>
+        Assert.Equal(new PixelRect(100, 200, 850, 300), Drag(ResizeEdge.Right, 50, 999));
+
+    [Fact]
+    public void MinimumSize_StopsTheDrag_WithoutPushingTheOppositeEdge()
+    {
+        var r = Drag(ResizeEdge.Left, 5000, 0);
+        Assert.Equal(300, r.Width);
+        Assert.Equal(Start.X + Start.Width, r.X + r.Width);
+
+        Assert.Equal(60, Drag(ResizeEdge.Bottom, 0, -5000).Height);
+    }
+}
+
+public class TargetLanguageTextTests
+{
+    [Theory]
+    [InlineData("今天天气真好", "zh", null, false)]
+    [InlineData("这个 feature 要 review 一下", "zh", null, false)]
+    [InlineData("12345！", "zh", null, false)]
+    [InlineData("How are you doing today", "zh", null, true)]
+    [InlineData("I think 这个 is really good", "zh", null, true)]
+    [InlineData("我觉得 this is a really good idea", "zh", null, true)]
+    [InlineData("こんにちは世界", "zh", null, true)]
+    [InlineData("こんにちは世界", "ja", null, false)]
+    [InlineData("今天天气", "ja", null, true)]
+    [InlineData("안녕하세요 여러분", "ko", null, false)]
+    [InlineData("Hello everyone", "ko", null, true)]
+    [InlineData("Привет всем друзья", "ru", null, false)]
+    [InlineData("Hello my friends", "ru", null, true)]
+    public void NonLatinTargets_AreDecidedByScript(string text, string target, string? source, bool expected) =>
+        Assert.Equal(expected, TargetLanguageText.NeedsTranslation(text, target, source));
+
+    [Theory]
+    [InlineData("Bonjour tout le monde", "en")]
+    [InlineData("Guten Tag", "de")]
+    [InlineData("Hello", "fr")]
+    [InlineData("你好", null)]
+    public void LatinAndUnknownTargets_AlwaysTranslate(string text, string? target) =>
+        Assert.True(TargetLanguageText.NeedsTranslation(text, target, "en"));
+
+    [Fact]
+    public void EnglishTarget_SkipsOnlyForKnownChineseEnglishSpeech()
+    {
+        const string mixed = TargetLanguageText.MixedSourceCode;
+        Assert.False(TargetLanguageText.NeedsTranslation("How are you doing today", "en", mixed));
+        Assert.True(TargetLanguageText.NeedsTranslation("今天天气真好", "en", mixed));
+        Assert.True(TargetLanguageText.NeedsTranslation("How are you doing today", "en", "fr"));
+    }
+
+    [Theory]
+    [InlineData("中文 (Chinese)", "zh")]
+    [InlineData("Chinese", "zh")]
+    [InlineData("English", "en")]
+    [InlineData("日本語 (Japanese)", "ja")]
+    [InlineData("한국어 (Korean)", "ko")]
+    [InlineData("Français (French)", "fr")]
+    [InlineData("Deutsch (German)", "de")]
+    [InlineData("Русский (Russian)", "ru")]
+    [InlineData("العربية (Arabic)", "ar")]
+    [InlineData("Klingon", null)]
+    [InlineData("", null)]
+    public void LanguageCode_ComesFromTheDisplayName(string name, string? code) =>
+        Assert.Equal(code, TargetLanguageText.CodeFromName(name));
+}
+
+public class MixedLanguagePipelineTests
+{
+    private static async Task<PipelineHarness> StartAsync(bool skip = true, string target = "zh")
+    {
+        var h = new PipelineHarness();
+        h.Pipeline.SkipTranslationForTargetLanguage = skip;
+        h.Pipeline.TargetLangCode = target;
+        await h.Pipeline.StartAsync();
+        return h;
+    }
+
+    [Fact]
+    public async Task TargetLanguageSentence_ShowsDirectly_WithoutCallingTheLlm()
+    {
+        await using var h = await StartAsync();
+
+        h.Stt.Emit("今天天气真好", isFinal: true);
+
+        var row = Assert.Single(h.Segments);
+        Assert.Equal(SegmentState.Done, row.State);
+        Assert.Equal("今天天气真好", row.Translated);
+        await Task.Delay(50);
+        Assert.False(h.Translator.HasStarted("今天天气真好"));
+        Assert.Equal(PipelineState.Listening, h.Statuses.Last().State);
+    }
+
+    [Fact]
+    public async Task ForeignSentence_StillGoesToTheLlm()
+    {
+        await using var h = await StartAsync();
+
+        h.Stt.Emit("今天天气真好", isFinal: true);
+        h.Stt.Emit("How are you doing today", isFinal: true);
+        await PipelineHarness.Until(() => h.Translator.HasStarted("How are you doing today"), "translation");
+
+        h.Translator.Finish("How are you doing today", "你今天怎么样");
+        await PipelineHarness.Until(() => h.Last("How are you doing today").State == SegmentState.Done, "done");
+
+        var ids = h.Segments.Select(s => s.Id).Distinct().ToList();
+        Assert.Equal(2, ids.Count);
+        Assert.True(ids[0] < ids[1], "rows keep speech order");
+    }
+
+    [Fact]
+    public async Task SwitchedOff_EverythingGoesToTheLlm()
+    {
+        await using var h = await StartAsync(skip: false);
+
+        h.Stt.Emit("今天天气真好", isFinal: true);
+
+        await PipelineHarness.Until(() => h.Translator.HasStarted("今天天气真好"), "translation");
+        Assert.Equal(SegmentState.Translating, h.Segments.Last().State);
+    }
+}
+
+public class DeepgramEndpointTests
+{
+    [Fact]
+    public void SingleLanguage_KeepsTheConfiguredModel()
+    {
+        var query = DeepgramStreamingService.BuildEndpoint("nova-2", "zh").Query;
+        Assert.Contains("model=nova-2", query);
+        Assert.Contains("language=zh", query);
+        Assert.DoesNotContain("language_hint", query);
+        Assert.DoesNotContain("endpointing", query);
+    }
+
+    [Theory]
+    [InlineData("nova-2", "nova-3")]
+    [InlineData("nova-3", "nova-3")]
+    [InlineData("nova-3-general", "nova-3-general")]
+    public void MixedSpeech_UsesNova3Multilingual_WithChineseAndEnglishHints(string configured, string expected)
+    {
+        var query = DeepgramStreamingService.BuildEndpoint(configured, "multi").Query;
+        Assert.Contains($"model={expected}&", query);
+        Assert.Contains("language=multi", query);
+        Assert.Contains("language_hint=zh", query);
+        Assert.Contains("language_hint=en", query);
+        Assert.Contains("endpointing=100", query);
+        Assert.Contains("interim_results=true", query);
+    }
+
+    [Fact]
+    public void AutoDetect_UsesMultilingualWithoutHints()
+    {
+        var query = DeepgramStreamingService.BuildEndpoint("nova-2", "auto").Query;
+        Assert.Contains("language=multi", query);
+        Assert.DoesNotContain("language_hint", query);
+    }
+}

@@ -13,17 +13,20 @@
         Width="800" Height="300"
         MouseEnter="Window_MouseEnter"
         MouseLeave="Window_MouseLeave"
+        PreviewMouseLeftButtonDown="Window_PreviewMouseLeftButtonDown"
+        PreviewMouseMove="Window_PreviewMouseMove"
+        PreviewMouseLeftButtonUp="Window_PreviewMouseLeftButtonUp"
         LocationChanged="Window_LocationChanged"
         SizeChanged="Window_SizeChanged">
 
     <Window.Resources>
         <Style x:Key="OverlayButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#55000000"/>
+            <Setter Property="Background" Value="#33FFFFFF"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Padding" Value="9,5"/>
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -37,101 +40,44 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#88000000"/>
+                                <Setter TargetName="border" Property="Background" Value="#55FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#AA000000"/>
+                                <Setter TargetName="border" Property="Background" Value="#77FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Nearly invisible, but not fully: Windows passes clicks through pixels with zero alpha -->
+        <Style x:Key="ResizeZone" TargetType="Rectangle">
+            <Setter Property="Fill" Value="#04000000"/>
+            <EventSetter Event="MouseLeftButtonDown" Handler="ResizeZone_MouseLeftButtonDown"/>
+            <EventSetter Event="MouseMove" Handler="ResizeZone_MouseMove"/>
+            <EventSetter Event="MouseLeftButtonUp" Handler="ResizeZone_MouseLeftButtonUp"/>
+        </Style>
     </Window.Resources>
 
     <Grid>
-    <!-- Normal view -->
+    <!-- Normal view: drag anywhere to move. Controls only appear while the mouse is over the window. -->
     <Border x:Name="AnimatedBorder"
-            CornerRadius="12"
+            CornerRadius="10"
             Background="#AA000000"
-            Padding="14,8"
-            MouseLeftButtonDown="AnimatedBorder_MouseLeftButtonDown">
+            Padding="14,8">
         <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-
-            <!-- Header: pause, status light with provider, status text with input level -->
-            <Grid Grid.Row="0" Margin="0,0,0,4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-
-                <Button x:Name="PauseToggleButton"
-                        Grid.Column="0"
-                        Style="{StaticResource OverlayButtonStyle}"
-                        Content="&#xE769;"
-                        FontSize="12"
-                        Padding="0"
-                        Width="26" Height="26"
-                        HorizontalAlignment="Left"
-                        Click="PauseButton_Click"
-                        ToolTip="暂停/继续"/>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="StatusDot"
-                             Width="8" Height="8"
-                             Fill="#99FFFFFF"
-                             Margin="0,0,6,0"
-                             VerticalAlignment="Center"/>
-                    <TextBlock x:Name="ProviderText"
-                               FontSize="10"
-                               Foreground="#88FFFFFF"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
-
-                <StackPanel Grid.Column="2"
-                            Orientation="Horizontal"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusText"
-                               FontSize="10"
-                               Foreground="#AAFFFFFF"
-                               MaxWidth="240"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center"
-                               Margin="0,0,8,0"/>
-                    <Border Width="40" Height="4"
-                            CornerRadius="2"
-                            Background="#22FFFFFF"
-                            VerticalAlignment="Center"
-                            ToolTip="正在捕获的系统音量">
-                        <Border x:Name="LevelBar"
-                                Width="0"
-                                CornerRadius="2"
-                                Background="#99FFFFFF"
-                                HorizontalAlignment="Left"/>
-                    </Border>
-                </StackPanel>
-            </Grid>
-
-            <!-- Translation entries -->
+            <!-- Subtitles sit at the bottom, like lyrics, leaving room for the toolbar above -->
             <ScrollViewer x:Name="TranslationScroller"
-                          Grid.Row="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           BorderThickness="0"
                           Background="Transparent"
                           ScrollChanged="TranslationScroller_ScrollChanged">
-                <StackPanel x:Name="TranslationStack"/>
+                <StackPanel x:Name="TranslationStack" VerticalAlignment="Bottom"/>
             </ScrollViewer>
 
-            <!-- Shown while reading older rows, above the row that keeps arriving -->
             <Button x:Name="JumpToLatestButton"
-                    Grid.Row="1"
                     Visibility="Collapsed"
                     Style="{StaticResource OverlayButtonStyle}"
                     FontFamily="Microsoft YaHei UI"
@@ -144,71 +90,135 @@
                     Margin="0,0,16,4"
                     Click="JumpToLatestButton_Click"/>
 
-            <!-- Controls float over the text, so showing them never reflows the subtitles -->
+            <!-- Shown when the mouse is away, only if something needs attention -->
+            <Border x:Name="IdleStatus"
+                    Visibility="Collapsed"
+                    Background="#CC000000"
+                    CornerRadius="4"
+                    Padding="8,3"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse x:Name="IdleStatusDot" Width="8" Height="8" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="IdleStatusText"
+                               FontSize="11"
+                               Foreground="White"
+                               MaxWidth="320"
+                               TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Toolbar floats over the text, so showing it never moves the subtitles -->
             <Border x:Name="ControlPanel"
-                    Grid.Row="1"
                     Background="#CC000000"
                     CornerRadius="6"
-                    Padding="6"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="0,0,0,4"
+                    Padding="6,4"
+                    VerticalAlignment="Top"
                     Visibility="Collapsed">
-                <StackPanel Orientation="Horizontal">
-                    <ComboBox x:Name="ContextComboBox"
-                              Width="100"
-                              FontSize="12"
-                              Margin="0,0,6,0"
-                              VerticalAlignment="Center"
-                              ToolTip="翻译语境"
-                              SelectionChanged="ContextComboBox_SelectionChanged"/>
-                    <Button x:Name="SwitchModeButton"
-                            Content="&#xE767;"
-                            ToolTip="切换到音效提示"
-                            Style="{StaticResource OverlayButtonStyle}"
-                            Click="SwitchModeButton_Click"
-                            Margin="0,0,6,0"/>
-                    <Button x:Name="SettingsButton"
-                            Content="&#xE713;"
-                            ToolTip="设置"
-                            Style="{StaticResource OverlayButtonStyle}"
-                            Click="SettingsButton_Click"
-                            Margin="0,0,6,0"/>
-                    <Button x:Name="ClearButton"
-                            Content="&#xE74D;"
-                            ToolTip="清空字幕"
-                            Style="{StaticResource OverlayButtonStyle}"
-                            Click="ClearButton_Click"
-                            Margin="0,0,6,0"/>
-                    <Button x:Name="CloseButton"
-                            Content="&#xE921;"
-                            ToolTip="缩小为悬浮球（双击恢复）"
-                            Style="{StaticResource OverlayButtonStyle}"
-                            Click="CloseButton_Click"
-                            Margin="0,0,6,0"/>
-                    <Button x:Name="ExitButton"
-                            Content="&#xE7E8;"
-                            ToolTip="退出软件"
-                            Style="{StaticResource OverlayButtonStyle}"
-                            Click="ExitButton_Click"/>
-                </StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PauseToggleButton"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Content="&#xE769;"
+                                Margin="0,0,8,0"
+                                Click="PauseButton_Click"
+                                ToolTip="暂停/继续"/>
+                        <Ellipse x:Name="StatusDot"
+                                 Width="8" Height="8"
+                                 Fill="#99FFFFFF"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ProviderText"
+                                   FontSize="11"
+                                   Foreground="#BBFFFFFF"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="8,0">
+                        <TextBlock x:Name="StatusText"
+                                   FontSize="11"
+                                   Foreground="#BBFFFFFF"
+                                   MaxWidth="200"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0"/>
+                        <Border Width="40" Height="4"
+                                CornerRadius="2"
+                                Background="#33FFFFFF"
+                                VerticalAlignment="Center"
+                                ToolTip="正在捕获的系统音量">
+                            <Border x:Name="LevelBar"
+                                    Width="0"
+                                    CornerRadius="2"
+                                    Background="#BBFFFFFF"
+                                    HorizontalAlignment="Left"/>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ComboBox x:Name="ContextComboBox"
+                                  Width="96"
+                                  FontSize="12"
+                                  Margin="0,0,4,0"
+                                  VerticalAlignment="Center"
+                                  ToolTip="翻译语境"
+                                  SelectionChanged="ContextComboBox_SelectionChanged"/>
+                        <Button x:Name="SwitchModeButton"
+                                Content="&#xE767;"
+                                ToolTip="切换到音效提示"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Click="SwitchModeButton_Click"
+                                Margin="0,0,4,0"/>
+                        <Button x:Name="SettingsButton"
+                                Content="&#xE713;"
+                                ToolTip="设置"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Click="SettingsButton_Click"
+                                Margin="0,0,4,0"/>
+                        <Button x:Name="ClearButton"
+                                Content="&#xE74D;"
+                                ToolTip="清空字幕"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Click="ClearButton_Click"
+                                Margin="0,0,4,0"/>
+                        <Button x:Name="CloseButton"
+                                Content="&#xE921;"
+                                ToolTip="缩小为悬浮球（双击恢复）"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Click="CloseButton_Click"
+                                Margin="0,0,4,0"/>
+                        <Button x:Name="ExitButton"
+                                Content="&#xE7E8;"
+                                ToolTip="退出软件"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Click="ExitButton_Click"/>
+                    </StackPanel>
+                </Grid>
             </Border>
         </Grid>
     </Border>
 
-    <!-- Resize handle (bottom-right corner) -->
-    <Border x:Name="ResizeHandle"
-            HorizontalAlignment="Right" VerticalAlignment="Bottom"
-            Width="20" Height="20" Cursor="SizeNWSE"
-            Background="Transparent"
-            MouseLeftButtonDown="ResizeHandle_MouseLeftButtonDown">
-        <Canvas Width="14" Height="14">
-            <!-- Three diagonal grip lines -->
-            <Line X1="4" Y1="13" X2="13" Y2="4" Stroke="#44FFFFFF" StrokeThickness="1"/>
-            <Line X1="8" Y1="13" X2="13" Y2="8" Stroke="#44FFFFFF" StrokeThickness="1"/>
-            <Line X1="12" Y1="13" X2="13" Y2="12" Stroke="#44FFFFFF" StrokeThickness="1"/>
-        </Canvas>
-    </Border>
+    <!-- Resize from any edge or corner. Corners come last so they win where they overlap the edges. -->
+    <Grid x:Name="ResizeFrame">
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Left" Width="6" HorizontalAlignment="Left" Cursor="SizeWE"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Right" Width="6" HorizontalAlignment="Right" Cursor="SizeWE"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Top" Height="6" VerticalAlignment="Top" Cursor="SizeNS"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Bottom" Height="6" VerticalAlignment="Bottom" Cursor="SizeNS"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Left,Top" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="SizeNWSE"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Right,Top" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Top" Cursor="SizeNESW"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Left,Bottom" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Bottom" Cursor="SizeNESW"/>
+        <Rectangle Style="{StaticResource ResizeZone}" Tag="Right,Bottom" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE"/>
+    </Grid>
 
     <!-- Minimized floating block -->
     <Border x:Name="FloatingBlock"

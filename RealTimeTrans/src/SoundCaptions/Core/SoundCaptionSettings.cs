@@ -7,7 +7,16 @@ namespace RealTimeTrans.SoundCaptions.Core;
 /// </summary>
 public class SoundCaptionSettings
 {
-    public List<SoundCaptionRule> Rules { get; set; } = new();
+    public List<SoundCaptionScene> Scenes { get; set; } = new();
+    public string ActiveScene { get; set; } = string.Empty;
+
+    // Older configs kept one rule list here. SoundCaptionPresets.Normalize moves it into a scene.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SoundCaptionRule>? Rules { get; set; }
+
+    [JsonIgnore]
+    public List<SoundCaptionRule> ActiveRules =>
+        (Scenes.FirstOrDefault(s => s.Name == ActiveScene) ?? Scenes.FirstOrDefault())?.Rules ?? new List<SoundCaptionRule>();
 
     public double FontSize { get; set; } = 14.0;
     public double DisplaySeconds { get; set; } = 3.0;
@@ -17,6 +26,21 @@ public class SoundCaptionSettings
     // Bottom-right corner of the overlay on screen; null means the default corner of the primary monitor.
     public double? AnchorRight { get; set; }
     public double? AnchorBottom { get; set; }
+}
+
+/// <summary>
+/// A named set of rules, such as the desktop defaults or key bindings for games.
+/// </summary>
+public class SoundCaptionScene
+{
+    public string Name { get; set; } = string.Empty;
+    public List<SoundCaptionRule> Rules { get; set; } = new();
+
+    public SoundCaptionScene Clone() => new()
+    {
+        Name = Name,
+        Rules = Rules.Select(r => r.Clone()).ToList(),
+    };
 }
 
 /// <summary>

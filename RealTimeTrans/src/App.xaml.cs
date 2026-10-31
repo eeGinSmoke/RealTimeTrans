@@ -96,7 +96,7 @@ public partial class App : System.Windows.Application
             });
         }
 
-        Config.SoundCaptions.Rules = SoundCaptionPresets.MergeWithDefaults(Config.SoundCaptions.Rules);
+        SoundCaptionPresets.Normalize(Config.SoundCaptions);
 
         _soundEventMonitor.ErrorOccurred += msg => _trayIcon?.ShowNotification("RealTimeTrans", msg);
 
@@ -108,6 +108,7 @@ public partial class App : System.Windows.Application
         _trayIcon.ExitApp += ExitApp;
         _trayIcon.SwitchMode += SwitchMode;
         _trayIcon.ToggleCaptionLock += ToggleCaptionLock;
+        _trayIcon.SwitchScene += SwitchScene;
         _trayIcon.SetMode(Config.Mode);
 
         if (NeedsTranslationSetup(Config.Mode))
@@ -127,6 +128,7 @@ public partial class App : System.Windows.Application
     private void StartActiveMode()
     {
         _trayIcon?.SetMode(Config.Mode);
+        _trayIcon?.SetScenes(Config.SoundCaptions.Scenes.Select(s => s.Name), Config.SoundCaptions.ActiveScene);
 
         if (Config.Mode == AppMode.SoundCaption)
             StartSoundCaptions();
@@ -159,6 +161,15 @@ public partial class App : System.Windows.Application
         }
 
         Config.Mode = target;
+        ConfigService.Save(Config);
+        RestartActiveMode();
+    }
+
+    private void SwitchScene(string name)
+    {
+        if (_isExiting || _isRestarting || Config.SoundCaptions.ActiveScene == name) return;
+
+        Config.SoundCaptions.ActiveScene = name;
         ConfigService.Save(Config);
         RestartActiveMode();
     }
@@ -201,6 +212,9 @@ public partial class App : System.Windows.Application
 
         _pipeline.SourceLang = Config.SourceLang;
         _pipeline.TargetLang = Config.TargetLang;
+        _pipeline.SourceLangCode = Config.SourceLangCode;
+        _pipeline.TargetLangCode = TargetLanguageText.CodeFromName(Config.TargetLang);
+        _pipeline.SkipTranslationForTargetLanguage = Config.SkipTranslationForTargetLanguage;
         _pipeline.TranslationContext = Config.TranslationContexts
             .FirstOrDefault(c => c.Name == Config.ActiveContext)?.PromptSnippet;
 

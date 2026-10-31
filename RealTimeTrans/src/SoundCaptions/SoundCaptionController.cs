@@ -28,8 +28,8 @@ public sealed class SoundCaptionController : IDisposable
     public SoundCaptionController(SoundEventMonitor monitor, SoundCaptionSettings settings)
     {
         _monitor = monitor;
-        _engine = new SoundCaptionEngine(settings.Rules);
-        _kinds = SoundCaptionPresets.RequiredKinds(settings.Rules);
+        _engine = new SoundCaptionEngine(settings.ActiveRules);
+        _kinds = SoundCaptionPresets.RequiredKinds(settings.ActiveRules);
 
         _window = new SoundCaptionWindow(settings);
         _window.SettingsRequested += (s, e) => SettingsRequested?.Invoke(s, e);

@@ -36,10 +36,27 @@ public class DeepgramStreamingService : IStreamingSttService
     public event Action<SttConnectionStatus>? ConnectionChanged;
 
     public DeepgramStreamingService(string apiKey, string model = "nova-2", string language = "zh")
-        : this(apiKey, new Uri($"wss://api.deepgram.com/v1/listen?model={model}&language={language}" +
-                               "&encoding=linear16&sample_rate=16000&channels=1&interim_results=true"),
-               TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(1))
+        : this(apiKey, BuildEndpoint(model, language), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(1))
     {
+    }
+
+    /// <summary>
+    /// Mixed speech needs Deepgram's multilingual mode, which only covers Chinese on nova-3, whatever
+    /// model is configured. Hints steer detection toward Chinese and English; "auto" sends none.
+    /// endpointing=100 is Deepgram's recommendation for code-switching.
+    /// </summary>
+    public static Uri BuildEndpoint(string model, string language)
+    {
+        var languageQuery = $"model={model}&language={language}";
+        if (language is "multi" or "auto")
+        {
+            var multilingualModel = model.StartsWith("nova-3", StringComparison.OrdinalIgnoreCase) ? model : "nova-3";
+            var hints = language == "multi" ? "&language_hint=zh&language_hint=en" : string.Empty;
+            languageQuery = $"model={multilingualModel}&language=multi{hints}&endpointing=100";
+        }
+
+        return new Uri($"wss://api.deepgram.com/v1/listen?{languageQuery}" +
+                       "&encoding=linear16&sample_rate=16000&channels=1&interim_results=true");
     }
 
     /// <summary>

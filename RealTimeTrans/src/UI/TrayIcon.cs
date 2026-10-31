@@ -15,9 +15,11 @@ public class TrayIcon : IDisposable
     private bool _disposed;
     private System.Windows.Controls.MenuItem? _switchModeItem;
     private System.Windows.Controls.MenuItem? _captionLockItem;
+    private System.Windows.Controls.MenuItem? _sceneMenu;
 
     public event Action? SwitchMode;
     public event Action? ToggleCaptionLock;
+    public event Action<string>? SwitchScene;
     public event Action? ShowSettings;
     public event Action? ToggleSubtitle;
     public event Action? TogglePause;
@@ -43,6 +45,9 @@ public class TrayIcon : IDisposable
         _captionLockItem = new System.Windows.Controls.MenuItem { Header = "解锁/锁定提示栏位置" };
         _captionLockItem.Click += (_, _) => ToggleCaptionLock?.Invoke();
         menu.Items.Add(_captionLockItem);
+
+        _sceneMenu = new System.Windows.Controls.MenuItem { Header = "音效场景" };
+        menu.Items.Add(_sceneMenu);
 
         var settingsItem = new System.Windows.Controls.MenuItem { Header = "设置 (Settings)" };
         settingsItem.Click += (_, _) => ShowSettings?.Invoke();
@@ -79,6 +84,26 @@ public class TrayIcon : IDisposable
             _captionLockItem.Visibility = mode == AppMode.SoundCaption
                 ? System.Windows.Visibility.Visible
                 : System.Windows.Visibility.Collapsed;
+        }
+
+        if (_sceneMenu != null)
+            _sceneMenu.Visibility = _captionLockItem?.Visibility ?? System.Windows.Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Lists the sound caption scenes, so one can be picked while a game is running. Call on the UI thread.
+    /// </summary>
+    public void SetScenes(IEnumerable<string> names, string active)
+    {
+        if (_sceneMenu == null)
+            return;
+
+        _sceneMenu.Items.Clear();
+        foreach (var name in names)
+        {
+            var item = new System.Windows.Controls.MenuItem { Header = name, IsChecked = name == active };
+            item.Click += (_, _) => SwitchScene?.Invoke(name);
+            _sceneMenu.Items.Add(item);
         }
     }
 

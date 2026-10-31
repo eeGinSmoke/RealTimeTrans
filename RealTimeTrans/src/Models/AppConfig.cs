@@ -43,6 +43,10 @@ public class AppConfig
     public double SubtitleBgOpacity { get; set; } = 0.67;
     public double SubtitleBottomMargin { get; set; } = 50.0;
     public int SubtitleMaxEntries { get; set; } = 5;
+    public bool SubtitleTransparentWhenIdle { get; set; } = true;
+
+    /// <summary>Show sentences already in the target language directly, without calling the LLM.</summary>
+    public bool SkipTranslationForTargetLanguage { get; set; } = true;
 
     // Saved subtitle window geometry; null means the default position above the taskbar.
     public double? SubtitleLeft { get; set; }

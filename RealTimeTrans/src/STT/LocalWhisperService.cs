@@ -37,7 +37,7 @@ public class LocalWhisperService : ISttService, IDisposable
     public LocalWhisperService(string modelName = "small", string language = "en")
     {
         _modelName = modelName;
-        _language = language;
+        _language = language == "multi" ? "auto" : language; // Whisper detects one language per chunk
         _modelDir = ModelsDir;
         _modelPath = Path.Combine(_modelDir, $"ggml-{_modelName}.bin");
     }

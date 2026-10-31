@@ -1,6 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
+using Primitives = System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Interop;
+using System.Windows.Media.Effects;
 using Input = System.Windows.Input;
 using Media = System.Windows.Media;
 using Controls = System.Windows.Controls;
@@ -8,14 +11,18 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using RealTimeTrans.Models;
 using RealTimeTrans.Pipeline;
+using RealTimeTrans.SoundCaptions.Native;
 
 namespace RealTimeTrans.UI;
 
 /// <summary>
 /// Floating subtitle window. Each confirmed sentence gets one row that fills in as its translation
 /// streams, so rows keep speech order however translations finish. The sentence still being spoken
-/// shows below them, with settled words brighter than the words still changing. Supports drag-move,
-/// bottom-right resize, minimize-to-floating-block, click-to-copy and pause toggle.
+/// shows below them, with settled words brighter than the words still changing.
+///
+/// Behaves like a desktop lyrics window: drag anywhere to move, drag any edge or corner to resize,
+/// and the toolbar (plus, optionally, the background) only shows while the mouse is over it.
+/// Clicking a row without dragging copies it.
 /// All public methods are thread-safe (dispatch to UI thread internally).
 /// </summary>
 public partial class SubtitleWindow : Window
@@ -24,6 +31,9 @@ public partial class SubtitleWindow : Window
     private const double OldestRowOpacity = 0.5;
     private const double RowOpacityStep = 0.12;
     private const double FollowTailTolerance = 2;
+
+    // Not zero: Windows passes clicks through pixels with zero alpha, and the mouse must still find the window.
+    private const byte IdleBackgroundAlpha = 4;
 
     // Extra rows kept while the user reads back, so old rows don't vanish under the cursor.
     private const int ScrollbackWhileReading = 50;
@@ -54,11 +64,21 @@ public partial class SubtitleWindow : Window
     private bool _isMinimized;
     private double _savedLeft, _savedTop, _savedWidth, _savedHeight;
 
-    // Bottom-right resize: custom drag logic because ResizeGrip doesn't work with AllowsTransparency
-    private bool _isResizing;
-    private System.Windows.Point _resizeStartPos;
-    private double _resizeStartWidth, _resizeStartHeight;
+    // Edge resize works in physical pixels through SetWindowPos, so a left or top drag moves and
+    // resizes in one step. Setting Left and Width separately makes the far edge wobble.
+    private ResizeEdge _resizeEdge;
+    private NativeMethods.POINT _resizeStartCursor;
+    private PixelRect _resizeStartRect;
 
+    // A press on the window only becomes a drag once the mouse moves. Otherwise it's a click.
+    private bool _isPressed;
+    private System.Windows.Point _pressPosition;
+    private SegmentRow? _pressedRow;
+
+    private Media.Brush _hoverBackground = Media.Brushes.Black;
+    private Media.Brush _idleBackground = Media.Brushes.Black;
+    private PipelineStatus? _status;
+    private bool _isHovering;
     private bool _isPlaced;
 
     public event EventHandler? SettingsRequested;
@@ -70,7 +90,7 @@ public partial class SubtitleWindow : Window
     /// <summary>The user moved or resized the window; raised once it settles.</summary>
     public event Action<Rect>? GeometryChanged;
 
-    /// <summary>Supplies the capture level (0 to 1) for the meter in the header.</summary>
+    /// <summary>Supplies the capture level (0 to 1) for the meter in the toolbar.</summary>
     public Func<float>? LevelProvider { get; set; }
 
     public SubtitleWindow()
@@ -79,15 +99,15 @@ public partial class SubtitleWindow : Window
 
         _hideControlTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(2)
+            Interval = TimeSpan.FromSeconds(1.2)
         };
         _hideControlTimer.Tick += (_, _) =>
         {
             if (ContextComboBox.IsDropDownOpen)
                 return; // Its popup sits outside the window, so the mouse "left" while using it
 
-            ControlPanel.Visibility = Visibility.Collapsed;
             _hideControlTimer.Stop();
+            SetHovering(false);
         };
 
         _geometryTimer = new DispatcherTimer
@@ -98,7 +118,7 @@ public partial class SubtitleWindow : Window
         {
             _geometryTimer.Stop();
             if (!_isMinimized)
-                GeometryChanged?.Invoke(new Rect(Left, Top, Width, Height));
+                GeometryChanged?.Invoke(new Rect(Left, Top, ActualWidth, ActualHeight));
         };
 
         _levelTimer = new DispatcherTimer
@@ -184,7 +204,7 @@ public partial class SubtitleWindow : Window
             // This sentence is what the interim row was showing; the row takes its place.
             ClearInterim();
 
-            row = new SegmentRow(segment, Row_MouseLeftButtonDown);
+            row = new SegmentRow(segment);
             _rows.Add(row);
             _rowsById[segment.Id] = row;
             TranslationStack.Children.Add(row.Root);
@@ -216,11 +236,8 @@ public partial class SubtitleWindow : Window
         }
     }
 
-    private void Row_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
+    private static void CopyRow(SegmentRow row)
     {
-        if (sender is not Border border || border.Tag is not SegmentRow row)
-            return;
-
         try
         {
             System.Windows.Clipboard.SetText(row.CopyText);
@@ -230,7 +247,8 @@ public partial class SubtitleWindow : Window
             return; // Another program is holding the clipboard
         }
 
-        // Flash feedback: briefly brighten the border
+        // Flash feedback: briefly brighten the row
+        var border = row.Root;
         var original = border.Background;
         border.Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x55, 0x21, 0x96, 0xF3));
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -240,8 +258,6 @@ public partial class SubtitleWindow : Window
             timer.Stop();
         };
         timer.Start();
-
-        e.Handled = true;
     }
 
     public void UpdateInterim(string text)
@@ -278,10 +294,9 @@ public partial class SubtitleWindow : Window
 
             _interimEntry = new Border
             {
-                Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x11, 0, 0, 0)),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 6, 10, 6),
-                Margin = new Thickness(0, 0, 0, 4),
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 0, 2),
                 Child = _interimBlock,
             };
 
@@ -361,7 +376,9 @@ public partial class SubtitleWindow : Window
             return;
         }
 
-        StatusDot.Fill = new Media.SolidColorBrush(status.State switch
+        _status = status;
+
+        var dot = new Media.SolidColorBrush(status.State switch
         {
             PipelineState.Listening => Media.Color.FromRgb(0x4C, 0xAF, 0x50),
             PipelineState.Recognizing or PipelineState.Translating => Media.Color.FromRgb(0x21, 0x96, 0xF3),
@@ -369,10 +386,31 @@ public partial class SubtitleWindow : Window
             PipelineState.Error => Media.Color.FromRgb(0xE5, 0x39, 0x35),
             _ => Media.Color.FromRgb(0x9E, 0x9E, 0x9E),
         });
+        StatusDot.Fill = dot;
+        IdleStatusDot.Fill = dot;
 
         StatusText.Text = status.Message;
         StatusText.ToolTip = string.IsNullOrEmpty(status.Message) ? null : status.Message;
-        PauseToggleButton.Content = status.State == PipelineState.Paused ? "" : "";
+        IdleStatusText.Text = status.Message;
+        PauseToggleButton.Content = status.State == PipelineState.Paused ? "\uE768" : "\uE769";
+
+        UpdateChrome();
+    }
+
+    private void SetHovering(bool hovering)
+    {
+        _isHovering = hovering;
+        UpdateChrome();
+    }
+
+    private void UpdateChrome()
+    {
+        ControlPanel.Visibility = _isHovering && !_isMinimized ? Visibility.Visible : Visibility.Collapsed;
+        AnimatedBorder.Background = _isHovering ? _hoverBackground : _idleBackground;
+
+        // With the toolbar away, still report anything the user should act on or know about.
+        var needsAttention = _status?.State is PipelineState.Reconnecting or PipelineState.Error or PipelineState.Paused;
+        IdleStatus.Visibility = needsAttention && !_isHovering ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void ShowProvider(string sttName, string llmName, string? contextName = null)
@@ -450,11 +488,27 @@ public partial class SubtitleWindow : Window
             if (color.HasValue)
             {
                 var alpha = (byte)(config.SubtitleBgOpacity * 255);
-                AnimatedBorder.Background = new Media.SolidColorBrush(
+                _hoverBackground = new Media.SolidColorBrush(
                     Media.Color.FromArgb(alpha, color.Value.R, color.Value.G, color.Value.B));
+                _idleBackground = config.SubtitleTransparentWhenIdle
+                    ? new Media.SolidColorBrush(Media.Color.FromArgb(IdleBackgroundAlpha, 0, 0, 0))
+                    : _hoverBackground;
             }
         }
         catch { }
+
+        // Bare text needs an outline to stay readable over whatever is behind it.
+        TranslationStack.Effect = config.SubtitleTransparentWhenIdle
+            ? new DropShadowEffect
+            {
+                Color = Media.Colors.Black,
+                ShadowDepth = 0,
+                BlurRadius = 5,
+                Opacity = 1,
+                RenderingBias = RenderingBias.Performance,
+            }
+            : null;
+        UpdateChrome();
 
         foreach (var row in _rows)
             row.Update(row.Segment, _originalFontSize, _translatedFontSize);
@@ -478,16 +532,17 @@ public partial class SubtitleWindow : Window
 
         _savedLeft = Left;
         _savedTop = Top;
-        _savedWidth = Width;
-        _savedHeight = Height;
+        _savedWidth = ActualWidth;
+        _savedHeight = ActualHeight;
 
         AnimatedBorder.Visibility = Visibility.Collapsed;
-        ResizeHandle.Visibility = Visibility.Collapsed;
+        ResizeFrame.Visibility = Visibility.Collapsed;
         FloatingBlock.Visibility = Visibility.Visible;
+        UpdateChrome();
 
         var blockSize = 40;
-        Left = Left + Width - blockSize;
-        Top = Top + Height - blockSize;
+        Left = Left + _savedWidth - blockSize;
+        Top = Top + _savedHeight - blockSize;
         MinWidth = blockSize;
         MinHeight = blockSize;
         Width = blockSize;
@@ -498,7 +553,7 @@ public partial class SubtitleWindow : Window
     {
         FloatingBlock.Visibility = Visibility.Collapsed;
         AnimatedBorder.Visibility = Visibility.Visible;
-        ResizeHandle.Visibility = Visibility.Visible;
+        ResizeFrame.Visibility = Visibility.Visible;
 
         MinWidth = 300;
         MinHeight = 60;
@@ -508,25 +563,91 @@ public partial class SubtitleWindow : Window
         Top = _savedTop;
 
         _isMinimized = false;
+        UpdateChrome();
     }
 
-    // --- Mouse interaction (hover effects) ---
-
-    private void AnimatedBorder_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
-    {
-        DragMove();
-    }
+    // --- Hover ---
 
     private void Window_MouseEnter(object sender, Input.MouseEventArgs e)
     {
         _hideControlTimer.Stop();
-        if (!_isMinimized)
-            ControlPanel.Visibility = Visibility.Visible;
+        SetHovering(true);
     }
 
     private void Window_MouseLeave(object sender, Input.MouseEventArgs e)
     {
         _hideControlTimer.Start();
+    }
+
+    // --- Drag anywhere, click to copy ---
+
+    // Preview events, because ScrollViewer marks left-button presses as handled and would swallow them.
+    private void Window_PreviewMouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
+    {
+        if (_isMinimized || IsInteractive(e.OriginalSource as DependencyObject))
+            return;
+
+        _isPressed = true;
+        _pressPosition = e.GetPosition(this);
+        _pressedRow = FindRow(e.OriginalSource as DependencyObject);
+    }
+
+    private void Window_PreviewMouseMove(object sender, Input.MouseEventArgs e)
+    {
+        if (!_isPressed)
+            return;
+
+        if (e.LeftButton != Input.MouseButtonState.Pressed)
+        {
+            _isPressed = false;
+            return;
+        }
+
+        var moved = e.GetPosition(this) - _pressPosition;
+        if (Math.Abs(moved.X) >= SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(moved.Y) >= SystemParameters.MinimumVerticalDragDistance)
+        {
+            _isPressed = false;
+            DragMove();
+        }
+    }
+
+    private void Window_PreviewMouseLeftButtonUp(object sender, Input.MouseButtonEventArgs e)
+    {
+        if (!_isPressed)
+            return;
+
+        _isPressed = false;
+        if (_pressedRow != null)
+            CopyRow(_pressedRow);
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject element) =>
+        element is Media.Visual or Media.Media3D.Visual3D
+            ? Media.VisualTreeHelper.GetParent(element) ?? LogicalTreeHelper.GetParent(element)
+            : LogicalTreeHelper.GetParent(element); // Text runs aren't part of the visual tree
+
+    /// <summary>Controls and resize zones keep their own mouse behavior.</summary>
+    private static bool IsInteractive(DependencyObject? element)
+    {
+        for (; element != null; element = ParentOf(element))
+        {
+            if (element is Primitives.ButtonBase or Controls.ComboBox or ComboBoxItem or Primitives.ScrollBar or Primitives.Thumb)
+                return true;
+            if (element is System.Windows.Shapes.Rectangle { Tag: string })
+                return true;
+        }
+        return false;
+    }
+
+    private static SegmentRow? FindRow(DependencyObject? element)
+    {
+        for (; element != null; element = ParentOf(element))
+        {
+            if (element is Border { Tag: SegmentRow row })
+                return row;
+        }
+        return null;
     }
 
     // --- Floating block events ---
@@ -550,38 +671,52 @@ public partial class SubtitleWindow : Window
         e.Handled = true;
     }
 
-    // --- Bottom-right resize ---
+    // --- Edge resize ---
 
-    private void ResizeHandle_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
+    private void ResizeZone_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
     {
-        _isResizing = true;
-        _resizeStartPos = e.GetPosition(this);
-        _resizeStartWidth = Width;
-        _resizeStartHeight = Height;
-        ((UIElement)sender).CaptureMouse();
+        if (sender is not System.Windows.Shapes.Rectangle { Tag: string edge } zone)
+            return;
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (!NativeMethods.GetCursorPos(out _resizeStartCursor) ||
+            !NativeMethods.GetWindowRect(hwnd, out var rect))
+            return;
+
+        _resizeEdge = Enum.Parse<ResizeEdge>(edge);
+        _resizeStartRect = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+        zone.CaptureMouse();
         e.Handled = true;
     }
 
-    protected override void OnMouseMove(Input.MouseEventArgs e)
+    private void ResizeZone_MouseMove(object sender, Input.MouseEventArgs e)
     {
-        base.OnMouseMove(e);
-        if (!_isResizing) return;
+        if (_resizeEdge == ResizeEdge.None || !NativeMethods.GetCursorPos(out var cursor))
+            return;
 
-        // The top-left corner stays put during a resize, so window-relative positions are stable.
-        var pos = e.GetPosition(this);
-        Width = Math.Max(MinWidth, _resizeStartWidth + pos.X - _resizeStartPos.X);
-        Height = Math.Max(MinHeight, _resizeStartHeight + pos.Y - _resizeStartPos.Y);
+        var dpi = Media.VisualTreeHelper.GetDpi(this);
+        var next = ResizeGeometry.Compute(
+            _resizeStartRect,
+            _resizeEdge,
+            cursor.X - _resizeStartCursor.X,
+            cursor.Y - _resizeStartCursor.Y,
+            (int)Math.Ceiling(MinWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(MinHeight * dpi.DpiScaleY));
+
+        NativeMethods.SetWindowPos(
+            new WindowInteropHelper(this).Handle, IntPtr.Zero,
+            next.X, next.Y, next.Width, next.Height,
+            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
     }
 
-    protected override void OnMouseLeftButtonUp(Input.MouseButtonEventArgs e)
+    private void ResizeZone_MouseLeftButtonUp(object sender, Input.MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);
-        if (_isResizing)
-        {
-            _isResizing = false;
-            ResizeHandle.ReleaseMouseCapture();
-            e.Handled = true;
-        }
+        if (_resizeEdge == ResizeEdge.None)
+            return;
+
+        _resizeEdge = ResizeEdge.None;
+        ((UIElement)sender).ReleaseMouseCapture();
+        e.Handled = true;
     }
 
     // --- Geometry persistence ---
@@ -653,11 +788,14 @@ public partial class SubtitleWindow : Window
         public StackPanel Content { get; }
         public SubtitleSegment Segment { get; private set; }
 
-        public string CopyText => string.IsNullOrEmpty(Segment.Translated)
+        // A sentence already in the target language has the same text on both sides.
+        private bool IsSameText => Segment.Translated == Segment.Original;
+
+        public string CopyText => string.IsNullOrEmpty(Segment.Translated) || IsSameText
             ? Segment.Original
             : $"{Segment.Original}\n{Segment.Translated}";
 
-        public SegmentRow(SubtitleSegment segment, Input.MouseButtonEventHandler onClick)
+        public SegmentRow(SubtitleSegment segment)
         {
             Segment = segment;
 
@@ -681,21 +819,20 @@ public partial class SubtitleWindow : Window
 
             Root = new Border
             {
-                Background = new Media.SolidColorBrush(Media.Color.FromArgb(0x22, 0, 0, 0)),
+                Background = Media.Brushes.Transparent,
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 6, 10, 6),
-                Margin = new Thickness(0, 0, 0, 4),
-                Cursor = Input.Cursors.Hand,
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 0, 2),
                 Tag = this,
                 Child = Content,
             };
-            Root.MouseLeftButtonDown += onClick;
         }
 
         public void Update(SubtitleSegment segment, double originalFontSize, double translatedFontSize)
         {
             Segment = segment;
             _original.FontSize = originalFontSize;
+            _original.Visibility = IsSameText ? Visibility.Collapsed : Visibility.Visible;
 
             if (segment.State == SegmentState.Failed)
             {

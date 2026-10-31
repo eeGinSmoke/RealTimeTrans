@@ -58,7 +58,8 @@ RealTimeTrans/src/
 │   └── LlmTranslatorService.cs # OpenAI Chat Completions 兼容 API，SSE 流式输出，动态语言 prompt
 ├── Pipeline/
 │   ├── TranslationPipeline.cs  # 核心管线，支持批处理和流式两种模式
-│   └── InterimText.cs          # 计算实时文字里已稳定的前缀
+│   ├── InterimText.cs          # 计算实时文字里已稳定的前缀
+│   └── TargetLanguageText.cs   # 判断句子是否已经是目标语言
 ├── Models/
 │   ├── AppConfig.cs            # 配置模型 (JSON 序列化)，含 SourceLangCode/SourceLang/TargetLang
 │   ├── AudioChunk.cs           # 音频切片数据
@@ -72,7 +73,7 @@ RealTimeTrans/src/
 │   │   ├── SoundEvent.cs       # 事件类型、方向、Caption
 │   │   ├── KeyChord.cs         # 组合键与文本互转
 │   │   ├── SoundCaptionSettings.cs # 配置与规则模型
-│   │   ├── SoundCaptionPresets.cs  # 预设文字（带颜文字）、合并默认值
+│   │   ├── SoundCaptionPresets.cs  # 预设文字（带颜文字）、游戏场景、配置迁移
 │   │   ├── SoundCaptionEngine.cs   # 选规则、冷却、解析方向
 │   │   ├── CaptionBoard.cs     # 提示行的合并、淘汰、淡出
 │   │   └── InputStateTrackers.cs   # 长按过滤、电源状态边沿
@@ -81,7 +82,8 @@ RealTimeTrans/src/
 │       ├── SoundEventMonitor.cs    # 独立消息线程上的事件来源，按需注册
 │       └── AudioEndpointWatcher.cs # 音量/静音/默认设备通知（不打开音频流）
 └── UI/
-    ├── SubtitleWindow.xaml/cs  # 连续字幕窗口，含缩放手柄、点击复制
+    ├── SubtitleWindow.xaml/cs  # 字幕窗口，歌词式拖动和缩放、点击复制
+    ├── ResizeGeometry.cs       # 边缘缩放的尺寸计算
     ├── SettingsWindow.xaml/cs  # 设置页面（TabControl 多标签），含真实 Test Connection
     ├── SettingsWindow.SoundCaptions.cs # 设置页的音效提示标签
     ├── SoundCaptionWindow.xaml/cs  # 音效提示栏，点击穿透、不抢焦点
@@ -94,7 +96,7 @@ RealTimeTrans/src/
 
 - Whisper.net 默认只在 exe 旁边找原生库，所以 `NativeLibraries.ConfigureWhisper` 要在启动时设置 `RuntimeOptions.LibraryPath`。它取路径的上级目录再找 `runtimes/<rid>/`，所以要传目录下的文件名，不能传库的真实路径。
 - Vosk 走普通 P/Invoke，运行时能在解压目录找到，不用额外处理。
-- 图标：`assets/build_icon.py` 里有四种设计（wave、bubble、pixel、wink），`ACTIVE_DESIGN` 决定 `src/app.ico` 用哪个。运行它会更新所有 `assets/icon-*.svg` 和 `app.ico`。24px 及以下用简化版。
+- 图标：`assets/build_icon.py` 里有四种设计（wave、bubble、pixel、wink），当前用 wink，`ACTIVE_DESIGN` 决定 `src/app.ico` 用哪个。运行它会更新所有 `assets/icon-*.svg` 和 `app.ico`。24px 及以下用简化版。
 - Linux 上也能交叉编译：加 `-p:EnableWindowsTargeting=true`，exe 的图标和 GUI 子系统都正常。
 
 ## 音效提示模式
@@ -105,9 +107,11 @@ Shell Hook（窗口开关、任务栏闪烁） / 窗口消息（USB、电源、�
 Core Audio 通知（音量、静音、默认设备）
   → SoundEventMonitor（独立 STA 线程，只注册规则需要的来源）
   → SoundCaptionController（切到 UI 线程）
-  → SoundCaptionEngine（自定义按键优先 → 预设；冷却；方向）
+  → SoundCaptionEngine（当前场景的规则：自定义按键优先 → 预设；冷却；方向）
   → SoundCaptionWindow / CaptionBoard（同事件刷新原行，保持一半时长后淡出）
 ```
+
+**场景：** `SoundCaptionSettings.Scenes` 里每个场景有自己的规则，默认有“桌面”和“游戏”，托盘菜单可以切换。`SoundCaptionPresets.Normalize` 在启动时把旧版的单一 `Rules` 迁入“桌面”，并补上新增的预设。
 
 **隐私约束（改动时必须保持）：**
 
@@ -193,13 +197,15 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 - 每句一行，定稿后立刻出现，译文逐字填入；失败时该行显示原因，不影响其他行
 - 条数可配置（`SubtitleMaxEntries`，默认 5），旧行逐渐变淡；用户往上翻时暂不裁剪，显示“回到最新”按钮
 - 双字体大小（原文/译文独立字号）
-- 拖拽移动：`AnimatedBorder.MouseLeftButtonDown` → `DragMove()`
-- 缩放：右下角 Border 热区拖拽，1:1 跟手
+- 类似桌面歌词：窗口任意位置按住拖动（Preview 事件里判断，因为 ScrollViewer 会吞掉左键按下），没拖动就算点击
+- 缩放：四边四角的 `ResizeZone` 热区，用 `SetWindowPos` 一次设好位置和大小，避免拖左边、上边时对边抖动
+- 工具栏只在鼠标悬停时浮现；`SubtitleTransparentWhenIdle` 开启时背景也一起隐藏，只留带描边的文字
+- 背景不能完全透明（`IdleBackgroundAlpha`、`ResizeZone` 都留了一点点 alpha）：Windows 会让点击穿过 alpha 为 0 的像素，鼠标就找不到窗口了
+- 鼠标移开后，重连、错误、暂停这些状态还会显示在右上角（`IdleStatus`）
 - 位置和大小自动保存（`SubtitleLeft/Top/Width/Height`），保存设置时窗口和字幕都保留
 - 最小化模式：缩小为圆形悬浮块（40x40），双击恢复，右键彻底隐藏
-- 控制面板：鼠标在窗口上时浮在字幕上方显示，不改变字幕布局；离开 2 秒后隐藏
 - **点击复制**：点击字幕条目复制原文+译文到剪贴板，蓝色闪烁反馈（400ms）
-- 顶栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
+- 工具栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
 - 背景颜色：可配置颜色（5种预设）和透明度
 
 ### SettingsWindow（设置页面）
@@ -225,6 +231,12 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 
 - 右键菜单：显示/隐藏悬浮窗、切换模式、解锁提示栏位置（仅音效模式）、设置、暂停、退出
 - `ShowNotification` 已做跨线程调度（`Dispatcher.BeginInvoke`），有 `_disposed` 防护
+
+## 中英混合
+
+- 源语言选“中英混合”（代码 `multi`）时，Deepgram 自动改用 `nova-3` + `language=multi` + `language_hint=zh/en` + `endpointing=100`，这是官方的混说方案（中文从 2026-10-23 起支持，见 `BuildEndpoint`）。Whisper 退回每段自动判断一种语言，Vosk 不支持混说。
+- `TargetLanguageText.NeedsTranslation` 按文字种类判断句子是否已经是目标语言，是就直接显示，不调用 LLM（`SkipTranslationForTargetLanguage`，默认开）。目标语言单位数不到外语单位数 2 倍时才翻译，所以中文句子夹几个英文词也直接显示。
+- 法语、德语目标靠文字分不清，总是翻译；英语目标只有源语言是 `multi` 时才跳过。
 
 ## 流式 STT 稳定性
 
