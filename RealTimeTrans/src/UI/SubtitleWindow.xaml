@@ -213,14 +213,13 @@
     <!-- Minimized floating block -->
     <Border x:Name="FloatingBlock"
             Width="40" Height="40"
-            CornerRadius="20"
-            Background="#CC2196F3"
+            Background="Transparent"
             Cursor="Hand"
             Visibility="Collapsed"
             MouseLeftButtonDown="FloatingBlock_MouseLeftButtonDown"
             MouseRightButtonUp="FloatingBlock_MouseRightButtonUp">
         <Image Source="pack://application:,,,/app.ico"
-               Width="28" Height="28"
+               Width="40" Height="40"
                RenderOptions.BitmapScalingMode="HighQuality"/>
     </Border>
     </Grid>

@@ -9,6 +9,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>RealTimeTrans</Product>
+    <AssemblyTitle>RealTimeTrans</AssemblyTitle>
+    <Description>Realtime desktop audio subtitles and Minecraft-style sound captions</Description>
   </PropertyGroup>
 
   <ItemGroup>

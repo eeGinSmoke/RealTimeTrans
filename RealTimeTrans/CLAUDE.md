@@ -27,8 +27,8 @@ $DOTNET build D:/trans/RealTimeTrans/src/RealTimeTrans.csproj
 # 运行
 $DOTNET run --project D:/trans/RealTimeTrans/src/RealTimeTrans.csproj
 
-# 发布单文件 exe
-$DOTNET publish D:/trans/RealTimeTrans/src/RealTimeTrans.csproj -r win-x64 --self-contained -c Release -p:PublishSingleFile=true -o D:/trans/RealTimeTrans/publish
+# 发布单文件 exe（输出到 publish，配置、模型放在 exe 旁边）
+D:/trans/RealTimeTrans/publish.bat
 
 # 快捷启动
 D:/trans/RealTimeTrans/run.bat
@@ -40,7 +40,7 @@ D:/trans/RealTimeTrans/run.bat
 RealTimeTrans/src/
 ├── App.xaml.cs                 # 入口，DI 接线，全局异常处理，生命周期管理
 ├── RealTimeTrans.csproj        # 项目文件，NuGet 依赖，AllowUnsafeBlocks=true
-├── app.ico                     # 应用图标（蓝色 T 字）
+├── app.ico                     # 应用图标，由 assets/build_icon.py 生成，不要手改
 ├── Audio/
 │   ├── AudioBuffer.cs          # 线程安全环形缓冲区，支持重叠切片 + TryReadAvailable (流式)
 │   ├── AudioCapture.cs         # WASAPI Loopback 捕获，32bit float→16kHz PCM16 转换，跟随默认设备自动恢复
@@ -64,7 +64,8 @@ RealTimeTrans/src/
 │   ├── AudioChunk.cs           # 音频切片数据
 │   └── SubtitleSegment.cs      # 一句字幕的状态，以及管线状态
 ├── Services/
-│   └── ConfigService.cs        # config.json 读写
+│   ├── ConfigService.cs        # config.json 读写
+│   └── NativeLibraries.cs      # 单文件发布时告诉 Whisper.net 原生库在哪
 ├── SoundCaptions/
 │   ├── SoundCaptionController.cs   # 音效提示模式：连接事件监视器、规则引擎和提示栏
 │   ├── Core/                   # 不依赖 Windows，可在 Linux 上跑单元测试
@@ -86,6 +87,15 @@ RealTimeTrans/src/
     ├── SoundCaptionWindow.xaml/cs  # 音效提示栏，点击穿透、不抢焦点
     └── TrayIcon.cs             # 系统托盘图标和菜单
 ```
+
+## 打包
+
+`publish.bat` 生成自包含单文件 exe，所有原生库都打进 exe，运行时解压到临时目录。
+
+- Whisper.net 默认只在 exe 旁边找原生库，所以 `NativeLibraries.ConfigureWhisper` 要在启动时设置 `RuntimeOptions.LibraryPath`。它取路径的上级目录再找 `runtimes/<rid>/`，所以要传目录下的文件名，不能传库的真实路径。
+- Vosk 走普通 P/Invoke，运行时能在解压目录找到，不用额外处理。
+- 图标：改 `assets/build_icon.py` 里的图形后运行它，同时更新 `assets/*.svg` 和 `src/app.ico`。24px 及以下用简化版。
+- Linux 上也能交叉编译：加 `-p:EnableWindowsTargeting=true`，exe 的图标和 GUI 子系统都正常。
 
 ## 音效提示模式
 
@@ -194,11 +204,13 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 
 ### SettingsWindow（设置页面）
 
-TabControl 四个标签页：
+顶部选择工作模式，下面是 TabControl：
 1. **STT**：Cloud API / Local Whisper / Deepgram / Vosk 四种模式切换
 2. **Translator**：多 LLM 配置管理
 3. **Language**：源语言 / 目标语言（ComboBox 下拉选择，非自由输入）
-4. **Style**：字幕样式（字号、透明度、背景颜色、预览）
+4. **Style**：字幕样式（字号、透明度、条数、背景颜色、预览）
+5. **Context**：翻译语境
+6. **音效提示**：规则表格、自定义按键、提示栏样式、事件监视
 
 - **Test Connection**：真实调用 API 测试连通性（不是只检查字段）
   - Cloud: GET `/v1/models`
@@ -210,7 +222,7 @@ TabControl 四个标签页：
 
 ### TrayIcon（系统托盘）
 
-- 右键菜单：显示/隐藏字幕、暂停、设置、退出
+- 右键菜单：显示/隐藏悬浮窗、切换模式、解锁提示栏位置（仅音效模式）、设置、暂停、退出
 - `ShowNotification` 已做跨线程调度（`Dispatcher.BeginInvoke`），有 `_disposed` 防护
 
 ## 流式 STT 稳定性
@@ -223,7 +235,7 @@ TabControl 四个标签页：
 
 ## 并发安全
 
-- `RestartTranslation`：`_isRestarting` 防重入，避免快速操作导致多个 async void 并发争抢 pipeline
+- `RestartActiveMode`：`_isRestarting` 防重入，避免快速操作导致多个 async void 并发争抢 pipeline
 - `ExitApp`：`_isExiting` 守卫，先 null 化引用再 stop/dispose，防止与 RestartTranslation 交叉
 - `ShowSettings`/`ToggleSubtitle`/`TogglePause`：检查 `_isExiting`/`_isRestarting`，避免退出/重启过程中操作已释放对象
 - `TranslationPipeline.StopAsync`：`_stopped` 防双重调用
@@ -283,4 +295,4 @@ TabControl 四个标签页：
 - Pipeline 事件从后台线程触发，UI 更新必须用 `Dispatcher.BeginInvoke`
 - `SettingsWindow.SaveClick` 从 `AppConfig.Clone()` 开始改字段，设置页没管的字段会保留
 - Vosk 包按构建机器的系统选原生库，`UseWindowsVoskLibraries` 目标保证在 Linux 上交叉编译时也打包 Windows 版
-- `D:` 盘挂载到 WSL 时不允许 chmod，容器内维护仓库时要用不带权限和时间戳的 rsync 同步
+- `D:` 盘挂载到 WSL 时不允许 chmod：git 可以提交但不能 `git init` 或 `git config`，`sed -i` 会报权限错误

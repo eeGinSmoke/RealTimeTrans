@@ -67,6 +67,8 @@ public partial class App : System.Windows.Application
             args.SetObserved();
         };
 
+        NativeLibraries.ConfigureWhisper();
+
         Config = ConfigService.Load();
 
         // Migrate old flat translator fields to new LLM config list

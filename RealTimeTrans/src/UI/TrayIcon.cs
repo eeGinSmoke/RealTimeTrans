@@ -11,6 +11,7 @@ namespace RealTimeTrans.UI;
 public class TrayIcon : IDisposable
 {
     private TaskbarIcon? _icon;
+    private Icon? _appIcon;
     private bool _disposed;
     private System.Windows.Controls.MenuItem? _switchModeItem;
     private System.Windows.Controls.MenuItem? _captionLockItem;
@@ -25,12 +26,13 @@ public class TrayIcon : IDisposable
     public void Initialize()
     {
         _icon = new TaskbarIcon();
-        _icon.ToolTipText = "RealTimeTrans - 实时翻译";
-        _icon.Icon = CreateDefaultIcon();
+        _icon.ToolTipText = "RealTimeTrans";
+        _appIcon = LoadAppIcon();
+        _icon.Icon = _appIcon;
 
         var menu = new System.Windows.Controls.ContextMenu();
 
-        var subtitleItem = new System.Windows.Controls.MenuItem { Header = "显示/隐藏字幕 (Show/Hide)" };
+        var subtitleItem = new System.Windows.Controls.MenuItem { Header = "显示/隐藏悬浮窗 (Show/Hide)" };
         subtitleItem.Click += (_, _) => ToggleSubtitle?.Invoke();
         menu.Items.Add(subtitleItem);
 
@@ -80,22 +82,11 @@ public class TrayIcon : IDisposable
         }
     }
 
-    private static Icon CreateDefaultIcon()
+    private static Icon LoadAppIcon()
     {
-        var bitmap = new Bitmap(16, 16);
-        using (var g = Graphics.FromImage(bitmap))
-        {
-            g.Clear(Color.SteelBlue);
-            using var font = new Font(new FontFamily("Arial"), 10, System.Drawing.FontStyle.Bold);
-            using var brush = new SolidBrush(Color.White);
-            var sf = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center
-            };
-            g.DrawString("T", font, brush, new RectangleF(0, 0, 16, 16), sf);
-        }
-        return Icon.FromHandle(bitmap.GetHicon());
+        var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"));
+        using var stream = resource.Stream;
+        return new Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize);
     }
 
     public void ShowNotification(string title, string message)
@@ -119,5 +110,6 @@ public class TrayIcon : IDisposable
     {
         _disposed = true;
         _icon?.Dispose();
+        _appIcon?.Dispose();
     }
 }
