@@ -1,0 +1,171 @@
+<Window x:Class="RealTimeTrans.UI.SubtitleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Subtitle Overlay"
+        Icon="pack://application:,,,/app.ico"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        MinWidth="300" MinHeight="60"
+        Width="800" Height="300"
+        Loaded="Window_Loaded"
+        SizeChanged="Window_SizeChanged">
+
+    <Window.Resources>
+        <Style x:Key="OverlayButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#55000000"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#88000000"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#AA000000"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+    <!-- Normal view -->
+    <Border x:Name="AnimatedBorder"
+            CornerRadius="12"
+            Background="#AA000000"
+            Padding="16,10"
+            MouseLeftButtonDown="AnimatedBorder_MouseLeftButtonDown">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Status + always-visible pause button -->
+            <Grid Grid.Row="0" Margin="0,0,0,4">
+                <TextBlock x:Name="ProviderText"
+                           FontSize="10"
+                           Foreground="#66FFFFFF"
+                           Text=""
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusText"
+                           FontSize="10"
+                           Foreground="#88FFFFFF"
+                           Text=""
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"/>
+                <Button x:Name="PauseToggleButton"
+                        Content="⏸"
+                        FontSize="14"
+                        Width="28" Height="28"
+                        Background="#44000000"
+                        Foreground="White"
+                        BorderThickness="0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Cursor="Hand"
+                        Click="PauseButton_Click"
+                        ToolTip="暂停/继续"/>
+            </Grid>
+
+            <!-- Translation entries -->
+            <ScrollViewer x:Name="TranslationScroller"
+                          Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          BorderThickness="0"
+                          Background="Transparent"
+                          MouseEnter="TranslationScroller_MouseEnter"
+                          MouseLeave="TranslationScroller_MouseLeave">
+                <StackPanel x:Name="TranslationStack"/>
+            </ScrollViewer>
+
+            <!-- Control panel (shown on hover) -->
+            <StackPanel x:Name="ControlPanel"
+                        Grid.Row="2"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        Margin="0,8,0,0"
+                        Visibility="Collapsed">
+                <ComboBox x:Name="ContextComboBox"
+                          Width="100"
+                          FontSize="12"
+                          Margin="0,0,6,0"
+                          VerticalAlignment="Center"
+                          SelectionChanged="ContextComboBox_SelectionChanged"/>
+                <Button x:Name="SettingsButton"
+                        Content="Settings"
+                        Style="{StaticResource OverlayButtonStyle}"
+                        Click="SettingsButton_Click"
+                        Margin="0,0,6,0"/>
+                <Button x:Name="CloseButton"
+                        Content="Close"
+                        Style="{StaticResource OverlayButtonStyle}"
+                        Click="CloseButton_Click"
+                        Margin="0,0,6,0"/>
+                <Button x:Name="ClearButton"
+                        Content="Clear"
+                        Style="{StaticResource OverlayButtonStyle}"
+                        Click="ClearButton_Click"
+                        Margin="0,0,6,0"/>
+                <Button x:Name="ExitButton"
+                        Content="Exit"
+                        Style="{StaticResource OverlayButtonStyle}"
+                        Click="ExitButton_Click"/>
+            </StackPanel>
+
+        </Grid>
+    </Border>
+
+    <!-- Resize handle (bottom-right corner) -->
+    <Border x:Name="ResizeHandle"
+            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Width="20" Height="20" Cursor="SizeNWSE"
+            Background="Transparent"
+            MouseLeftButtonDown="ResizeHandle_MouseLeftButtonDown">
+        <Canvas Width="14" Height="14">
+            <!-- Three diagonal grip lines -->
+            <Line X1="4" Y1="13" X2="13" Y2="4" Stroke="#44FFFFFF" StrokeThickness="1"/>
+            <Line X1="8" Y1="13" X2="13" Y2="8" Stroke="#44FFFFFF" StrokeThickness="1"/>
+            <Line X1="12" Y1="13" X2="13" Y2="12" Stroke="#44FFFFFF" StrokeThickness="1"/>
+        </Canvas>
+    </Border>
+
+    <!-- Minimized floating block -->
+    <Border x:Name="FloatingBlock"
+            Width="40" Height="40"
+            CornerRadius="20"
+            Background="#CC2196F3"
+            Cursor="Hand"
+            Visibility="Collapsed"
+            MouseLeftButtonDown="FloatingBlock_MouseLeftButtonDown"
+            MouseLeftButtonUp="FloatingBlock_MouseLeftButtonUp"
+            MouseRightButtonUp="FloatingBlock_MouseRightButtonUp">
+        <TextBlock Text="T"
+                   FontSize="16" FontWeight="Bold"
+                   Foreground="White"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"/>
+    </Border>
+    </Grid>
+</Window>

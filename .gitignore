@@ -1,0 +1,17 @@
+# SDK and build output
+.dotnet/
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Binaries and local data, never committed
+RealTimeTrans/publish/
+test-build/
+release/
+Config/
+error.log
+
+# Local Claude Code permissions
+.claude/settings.local.json

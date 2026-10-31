@@ -1,0 +1,496 @@
+using RealTimeTrans.Audio;
+using RealTimeTrans.Models;
+using RealTimeTrans.Pipeline;
+using RealTimeTrans.Services;
+using RealTimeTrans.STT;
+using RealTimeTrans.Translation;
+using RealTimeTrans.UI;
+
+namespace RealTimeTrans;
+
+/// <summary>
+/// Application entry point. Wires up DI, global exception handling,
+/// and manages the lifecycle of audio capture, translation pipeline,
+/// subtitle window, and system tray icon.
+/// </summary>
+public partial class App : System.Windows.Application
+{
+    public static AppConfig Config { get; private set; } = new();
+    public static ConfigService ConfigService { get; } = new();
+
+    private AudioCapture? _audioCapture;
+    private AudioBuffer? _audioBuffer;
+    private TranslationPipeline? _pipeline;
+    private SubtitleWindow? _subtitleWindow;
+    private SettingsWindow? _settingsWindow;
+    private TrayIcon? _trayIcon;
+    private bool _isRestarting; // Prevents reentrant RestartTranslation calls
+    private bool _isExiting;    // Guards against operations during shutdown
+
+    protected override void OnStartup(System.Windows.StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            var ex = args.Exception;
+            System.Diagnostics.Debug.WriteLine($"UI unhandled exception: {ex}");
+            try
+            {
+                var logPath = System.IO.Path.Combine(AppContext.BaseDirectory, "error.log");
+                System.IO.File.AppendAllText(logPath, $"[{DateTime.Now}] {ex}\n\n");
+            }
+            catch { }
+            System.Windows.MessageBox.Show(
+                $"Unhandled exception:\n\n{ex.Message}\n\nSee error.log for details.",
+                "RealTimeTrans Error",
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Error);
+            args.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            var ex = args.ExceptionObject as Exception;
+            System.Diagnostics.Debug.WriteLine($"Domain unhandled exception: {ex}");
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            System.Diagnostics.Debug.WriteLine($"Unobserved task exception: {args.Exception}");
+            args.SetObserved();
+        };
+
+        Config = ConfigService.Load();
+
+        // Migrate old flat translator fields to new LLM config list
+        if (Config.TranslatorLlms.Count == 0 && !string.IsNullOrWhiteSpace(Config.TranslatorBaseUrl))
+        {
+            Config.TranslatorLlms.Add(new TranslatorLlmConfig
+            {
+                Name = "Default",
+                BaseUrl = Config.TranslatorBaseUrl,
+                ApiKey = Config.TranslatorApiKey,
+                Model = Config.TranslatorModel
+            });
+            Config.ActiveTranslatorLlm = "Default";
+        }
+
+        // Migrate: populate default translation contexts if empty
+        if (Config.TranslationContexts.Count == 0)
+        {
+            Config.TranslationContexts.AddRange(new[]
+            {
+                new TranslationContext { Name = "General", PromptSnippet = "" },
+                new TranslationContext { Name = "Dialogue", PromptSnippet = "Use conversational, natural tone. Preserve casual expressions and slang." },
+                new TranslationContext { Name = "Technical", PromptSnippet = "Use precise technical terminology. Keep technical terms, code, and abbreviations as-is." },
+                new TranslationContext { Name = "Academic", PromptSnippet = "Use formal academic register. Preserve citations, technical terms, and scholarly conventions." },
+            });
+        }
+
+        _trayIcon = new TrayIcon();
+        _trayIcon.Initialize();
+        _trayIcon.ShowSettings += () => ShowSettings(forceOpen: false);
+        _trayIcon.ToggleSubtitle += ToggleSubtitle;
+        _trayIcon.TogglePause += TogglePause;
+        _trayIcon.ExitApp += ExitApp;
+
+        if (!Config.IsConfigured)
+        {
+            ShowSettings(forceOpen: true);
+        }
+        else
+        {
+            StartTranslation();
+        }
+    }
+
+    /// <summary>
+    /// Creates audio buffer/capture, translation pipeline, and subtitle window,
+    /// then starts the pipeline. Called on initial startup and after settings change.
+    /// </summary>
+    private void StartTranslation()
+    {
+        _audioBuffer = new AudioBuffer();
+        _audioCapture = new AudioCapture(_audioBuffer);
+
+        var isStreaming = Config.SttProvider is SttProviderType.StreamingDeepgram or SttProviderType.StreamingVosk;
+
+        if (isStreaming)
+        {
+            _pipeline = new TranslationPipeline(
+                _audioCapture,
+                _audioBuffer,
+                () => CreateStreamingSttService()!,
+                () => CreateTranslatorService(),
+                streaming: true);
+        }
+        else
+        {
+            _pipeline = new TranslationPipeline(
+                _audioCapture,
+                _audioBuffer,
+                () => CreateSttService(),
+                () => CreateTranslatorService());
+        }
+
+        _pipeline.SourceLang = Config.SourceLang;
+        _pipeline.TargetLang = Config.TargetLang;
+        _pipeline.TranslationContext = Config.TranslationContexts
+            .FirstOrDefault(c => c.Name == Config.ActiveContext)?.PromptSnippet;
+
+        _pipeline.TranslationReady += result =>
+        {
+            _subtitleWindow?.UpdateSubtitle(result);
+        };
+
+        _pipeline.InterimReady += text =>
+        {
+            _subtitleWindow?.UpdateInterim(text);
+        };
+
+        _pipeline.ErrorOccurred += msg =>
+        {
+            _trayIcon?.ShowNotification("RealTimeTrans", msg);
+            _subtitleWindow?.ShowStatus(msg);
+        };
+
+        _pipeline.StatusChanged += msg =>
+        {
+            _subtitleWindow?.ShowStatus(msg);
+        };
+
+        _subtitleWindow = new SubtitleWindow();
+        _subtitleWindow.ApplyConfig(Config);
+        _subtitleWindow.SettingsRequested += (_, _) => ShowSettings(forceOpen: false);
+        _subtitleWindow.PauseToggled += (_, _) => TogglePause();
+        _subtitleWindow.ExitRequested += (_, _) => ExitApp();
+        _subtitleWindow.ContextChanged += (_, contextName) =>
+        {
+            if (_isExiting || _isRestarting) return;
+            var ctx = Config.TranslationContexts.FirstOrDefault(c => c.Name == contextName);
+            if (ctx != null)
+            {
+                Config.ActiveContext = contextName;
+                if (_pipeline != null) _pipeline.TranslationContext = ctx.PromptSnippet;
+                var sttName = Config.SttProvider switch
+                {
+                    SttProviderType.Local => "Whisper",
+                    SttProviderType.Cloud => "Cloud STT",
+                    SttProviderType.StreamingDeepgram => "Deepgram",
+                    SttProviderType.StreamingVosk => "Vosk",
+                    _ => "STT"
+                };
+                var llmName = GetActiveTranslatorLlm()?.Name ?? "LLM";
+                _subtitleWindow?.ShowProvider(sttName, llmName, contextName);
+                ConfigService.Save(Config);
+            }
+        };
+        _subtitleWindow.Show();
+
+        // Populate context list in subtitle window
+        _subtitleWindow.SetContexts(Config.TranslationContexts.Select(c => c.Name));
+        _subtitleWindow.SetActiveContext(Config.ActiveContext);
+
+        // Show provider info in status bar
+        var sttName = Config.SttProvider switch
+        {
+            SttProviderType.Local => "Whisper",
+            SttProviderType.Cloud => "Cloud STT",
+            SttProviderType.StreamingDeepgram => "Deepgram",
+            SttProviderType.StreamingVosk => "Vosk",
+            _ => "STT"
+        };
+        var llmName = GetActiveTranslatorLlm()?.Name ?? "LLM";
+        _subtitleWindow.ShowProvider(sttName, llmName, Config.ActiveContext);
+
+        _ = _pipeline.StartAsync();
+    }
+
+    private ISttService CreateSttService()
+    {
+        if (Config.SttProvider == SttProviderType.Local)
+            return new LocalWhisperService(Config.LocalWhisperModel, Config.SourceLangCode);
+
+        return new CloudWhisperService(Config.CloudSttBaseUrl, Config.CloudSttApiKey, Config.CloudSttModel, Config.SourceLangCode);
+    }
+
+    private IStreamingSttService CreateStreamingSttService()
+    {
+        return Config.SttProvider switch
+        {
+            SttProviderType.StreamingDeepgram => new DeepgramStreamingService(
+                Config.DeepgramApiKey, Config.DeepgramModel, Config.SourceLangCode),
+            SttProviderType.StreamingVosk => new VoskStreamingService(Config.VoskModelPath),
+            _ => throw new InvalidOperationException($"Unsupported streaming STT provider: {Config.SttProvider}")
+        };
+    }
+
+    private ITranslatorService CreateTranslatorService()
+    {
+        // Prefer active LLM config from list over flat fields
+        var activeLlm = GetActiveTranslatorLlm();
+        if (activeLlm != null)
+            return new LlmTranslatorService(activeLlm.BaseUrl, activeLlm.ApiKey, activeLlm.Model);
+
+        return new LlmTranslatorService(Config.TranslatorBaseUrl, Config.TranslatorApiKey, Config.TranslatorModel);
+    }
+
+    private TranslatorLlmConfig? GetActiveTranslatorLlm()
+    {
+        if (Config.TranslatorLlms.Count == 0) return null;
+
+        // Try to find by active name
+        if (!string.IsNullOrWhiteSpace(Config.ActiveTranslatorLlm))
+        {
+            var match = Config.TranslatorLlms.FirstOrDefault(
+                l => l.Name == Config.ActiveTranslatorLlm);
+            if (match != null) return match;
+        }
+
+        // Fallback to first config
+        return Config.TranslatorLlms[0];
+    }
+
+    private void ShowSettings(bool forceOpen)
+    {
+        if (_isExiting || _isRestarting) return;
+
+        if (_settingsWindow?.IsVisible == true)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+
+        // Pause pipeline while settings are open
+        _pipeline?.Pause();
+
+        try
+        {
+            _settingsWindow = new SettingsWindow(Config);
+        }
+        catch (Exception ex)
+        {
+            var msg = $"Failed to create SettingsWindow:\n\n{ex}";
+            System.Diagnostics.Debug.WriteLine(msg);
+            try
+            {
+                var logPath = System.IO.Path.Combine(AppContext.BaseDirectory, "error.log");
+                System.IO.File.AppendAllText(logPath, $"[{DateTime.Now}] {msg}\n\n");
+            }
+            catch { }
+            System.Windows.MessageBox.Show(ex.ToString(), "Settings Error",
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            return;
+        }
+
+        bool? result;
+        try
+        {
+            result = _settingsWindow.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            var msg = $"ShowDialog failed:\n\n{ex}";
+            System.Diagnostics.Debug.WriteLine(msg);
+            try
+            {
+                var logPath = System.IO.Path.Combine(AppContext.BaseDirectory, "error.log");
+                System.IO.File.AppendAllText(logPath, $"[{DateTime.Now}] {msg}\n\n");
+            }
+            catch { }
+            System.Windows.MessageBox.Show(ex.ToString(), "Settings Error",
+                System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            _pipeline?.Resume();
+            return;
+        }
+
+        if (result == true)
+        {
+            Config = _settingsWindow.Result;
+            ConfigService.Save(Config);
+            RestartTranslation();
+        }
+        else if (!Config.IsConfigured && forceOpen)
+        {
+            Shutdown();
+        }
+        else
+        {
+            // Cancelled — resume pipeline
+            _pipeline?.Resume();
+        }
+    }
+
+    /// <summary>
+    /// Tears down the current pipeline and subtitle window, then rebuilds them
+    /// with updated config. Uses _isRestarting guard to prevent concurrent restarts
+    /// from rapid settings opens.
+    /// </summary>
+    private async void RestartTranslation()
+    {
+        if (_isRestarting || _isExiting) return;
+        _isRestarting = true;
+
+        try
+        {
+            var oldPipeline = _pipeline;
+            var oldWindow = _subtitleWindow;
+
+            _pipeline = null;
+            _subtitleWindow = null;
+
+            if (oldPipeline != null)
+            {
+                try
+                {
+                    await oldPipeline.StopAsync();
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Error stopping pipeline: {ex}");
+                }
+                oldPipeline.Dispose();
+            }
+
+            oldWindow?.Close();
+
+            if (!_isExiting)
+                StartTranslation();
+        }
+        finally
+        {
+            _isRestarting = false;
+        }
+    }
+
+    private void ToggleSubtitle()
+    {
+        if (_isExiting || _isRestarting) return;
+        var win = _subtitleWindow;
+        if (win == null) return;
+
+        try
+        {
+            if (win.IsVisible) win.Hide();
+            else win.Show();
+        }
+        catch { }
+    }
+
+    private void TogglePause()
+    {
+        if (_isExiting || _isRestarting) return;
+        var pipeline = _pipeline;
+        if (pipeline == null) return;
+
+        try
+        {
+            if (pipeline.IsPaused)
+            {
+                pipeline.Resume();
+                _subtitleWindow?.SetPaused(false);
+            }
+            else
+            {
+                pipeline.Pause();
+                _subtitleWindow?.SetPaused(true);
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Gracefully shuts down the application. Sets _isExiting first to block
+    /// concurrent RestartTranslation/ToggleSubtitle/TogglePause, then nulls
+    /// references before disposing to avoid cross-thread races.
+    /// </summary>
+    private async void ExitApp()
+    {
+        if (_isExiting) return;
+        _isExiting = true;
+
+        try
+        {
+            var pipeline = _pipeline;
+            _pipeline = null;
+
+            if (pipeline != null)
+            {
+                try { await pipeline.StopAsync(); } catch { }
+                pipeline.Dispose();
+            }
+
+            _audioCapture?.Dispose();
+            _audioCapture = null;
+            _subtitleWindow?.Close();
+            _subtitleWindow = null;
+            _trayIcon?.Dispose();
+            _trayIcon = null;
+
+            Shutdown();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"ExitApp error: {ex}");
+            Shutdown();
+        }
+    }
+
+    protected override void OnExit(System.Windows.ExitEventArgs e)
+    {
+        _pipeline?.Dispose();
+        _audioCapture?.Dispose();
+        _trayIcon?.Dispose();
+        base.OnExit(e);
+    }
+
+    private static void ShowErrorDialog(string title, string detail)
+    {
+        var win = new System.Windows.Window
+        {
+            Title = title,
+            Width = 500,
+            Height = 320,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen,
+            ResizeMode = System.Windows.ResizeMode.CanResizeWithGrip,
+            ShowInTaskbar = true,
+            Topmost = true
+        };
+
+        var grid = new System.Windows.Controls.Grid();
+        grid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
+        grid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = System.Windows.GridLength.Auto });
+
+        var textBox = new System.Windows.Controls.TextBox
+        {
+            Text = detail,
+            IsReadOnly = true,
+            TextWrapping = System.Windows.TextWrapping.Wrap,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+            FontSize = 12,
+            Margin = new System.Windows.Thickness(12)
+        };
+        System.Windows.Controls.Grid.SetRow(textBox, 0);
+
+        var copyBtn = new System.Windows.Controls.Button
+        {
+            Content = "复制 (Copy)",
+            Width = 100,
+            Height = 30,
+            Margin = new System.Windows.Thickness(12)
+        };
+        copyBtn.Click += (_, _) =>
+        {
+            try { System.Windows.Clipboard.SetText(textBox.Text); } catch { }
+            copyBtn.Content = "已复制 ✓";
+        };
+        System.Windows.Controls.Grid.SetRow(copyBtn, 1);
+
+        grid.Children.Add(textBox);
+        grid.Children.Add(copyBtn);
+        win.Content = grid;
+        win.Show();
+    }
+}

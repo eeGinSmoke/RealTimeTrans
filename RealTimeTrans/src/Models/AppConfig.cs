@@ -1,0 +1,77 @@
+namespace RealTimeTrans.Models;
+
+/// <summary>
+/// Application configuration model, serialized to/from config.json.
+/// Covers STT provider settings, translator LLM configs, language pair,
+/// and subtitle display style.
+/// </summary>
+public class AppConfig
+{
+    public SttProviderType SttProvider { get; set; } = SttProviderType.Cloud;
+    public string CloudSttBaseUrl { get; set; } = string.Empty;
+    public string CloudSttApiKey { get; set; } = string.Empty;
+    public string CloudSttModel { get; set; } = string.Empty;
+
+    public string LocalWhisperModel { get; set; } = "small";
+
+    public string DeepgramApiKey { get; set; } = string.Empty;
+    public string DeepgramModel { get; set; } = "nova-2";
+    public string DeepgramLanguage { get; set; } = "zh"; // Deprecated: use SourceLangCode
+
+    public string VoskModelPath { get; set; } = string.Empty;
+
+    public string TranslatorBaseUrl { get; set; } = string.Empty;
+    public string TranslatorApiKey { get; set; } = string.Empty;
+    public string TranslatorModel { get; set; } = string.Empty;
+
+    public List<TranslatorLlmConfig> TranslatorLlms { get; set; } = new();
+    public string ActiveTranslatorLlm { get; set; } = string.Empty;
+
+    public string SourceLang { get; set; } = "English";    // Display name for LLM prompt
+    public string SourceLangCode { get; set; } = "en";     // ISO 639-1 code for STT service
+    public string TargetLang { get; set; } = "Chinese";    // Display name for LLM prompt
+
+    public double OriginalFontSize { get; set; } = 12.0;
+    public double TranslatedFontSize { get; set; } = 16.0;
+    public double SubtitleOpacity { get; set; } = 0.85;
+    public string SubtitleBgColor { get; set; } = "#000000";
+    public double SubtitleBgOpacity { get; set; } = 0.67;
+    public double SubtitleBottomMargin { get; set; } = 50.0;
+
+    public List<TranslationContext> TranslationContexts { get; set; } = new();
+    public string ActiveContext { get; set; } = "General";
+
+    public bool IsConfigured { get; set; } = false;
+}
+
+/// <summary>
+/// Supported speech-to-text backends.
+/// </summary>
+public enum SttProviderType
+{
+    Local,
+    Cloud,
+    StreamingDeepgram,
+    StreamingVosk
+}
+
+/// <summary>
+/// A named LLM endpoint configuration for translation.
+/// Users can create multiple configs and switch between them.
+/// </summary>
+public class TranslatorLlmConfig
+{
+    public string Name { get; set; } = string.Empty;
+    public string BaseUrl { get; set; } = string.Empty;
+    public string ApiKey { get; set; } = string.Empty;
+    public string Model { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// A named translation context that injects a prompt snippet into the LLM system prompt.
+/// </summary>
+public class TranslationContext
+{
+    public string Name { get; set; } = string.Empty;
+    public string PromptSnippet { get; set; } = string.Empty;
+}
