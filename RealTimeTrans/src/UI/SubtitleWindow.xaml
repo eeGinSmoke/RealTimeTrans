@@ -59,6 +59,18 @@
             <EventSetter Event="MouseMove" Handler="ResizeZone_MouseMove"/>
             <EventSetter Event="MouseLeftButtonUp" Handler="ResizeZone_MouseLeftButtonUp"/>
         </Style>
+
+        <!-- Corner marks: a dark edge and a light core, so one of them shows on any page -->
+        <Style x:Key="CornerEdge" TargetType="Path">
+            <Setter Property="Stroke" Value="#88000000"/>
+            <Setter Property="StrokeThickness" Value="3"/>
+            <Setter Property="Margin" Value="3"/>
+        </Style>
+        <Style x:Key="CornerCore" TargetType="Path">
+            <Setter Property="Stroke" Value="#DDFFFFFF"/>
+            <Setter Property="StrokeThickness" Value="1"/>
+            <Setter Property="Margin" Value="3"/>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -91,7 +103,7 @@
                     Margin="0,0,16,4"
                     Click="JumpToLatestButton_Click"/>
 
-            <!-- Shown when the mouse is away, only if something needs attention -->
+            <!-- With the mouse away: a small dot says it's running, with text only if something needs attention -->
             <Border x:Name="IdleStatus"
                     Visibility="Collapsed"
                     Background="#CC000000"
@@ -194,7 +206,7 @@
                                 Margin="0,0,4,0"/>
                         <Button x:Name="CloseButton"
                                 Content="&#xE921;"
-                                ToolTip="缩小为悬浮球（双击恢复）"
+                                ToolTip="隐藏悬浮窗"
                                 Style="{StaticResource OverlayButtonStyle}"
                                 Click="CloseButton_Click"
                                 Margin="0,0,4,0"/>
@@ -209,8 +221,20 @@
         </Grid>
     </Border>
 
+    <!-- Faint corner marks show where the window is once its background has gone -->
+    <Grid x:Name="IdleHint" IsHitTestVisible="False" Visibility="Collapsed">
+        <Path Style="{StaticResource CornerEdge}" Data="M0,12 V0 H12" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+        <Path Style="{StaticResource CornerCore}" Data="M0,12 V0 H12" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+        <Path Style="{StaticResource CornerEdge}" Data="M0,0 H12 V12" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+        <Path Style="{StaticResource CornerCore}" Data="M0,0 H12 V12" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+        <Path Style="{StaticResource CornerEdge}" Data="M0,0 V12 H12" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+        <Path Style="{StaticResource CornerCore}" Data="M0,0 V12 H12" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+        <Path Style="{StaticResource CornerEdge}" Data="M12,0 V12 H0" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+        <Path Style="{StaticResource CornerCore}" Data="M12,0 V12 H0" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+    </Grid>
+
     <!-- Resize from any edge or corner. Corners come last so they win where they overlap the edges. -->
-    <Grid x:Name="ResizeFrame">
+    <Grid>
         <Rectangle Style="{StaticResource ResizeZone}" Tag="Left" Width="6" HorizontalAlignment="Left" Cursor="SizeWE"/>
         <Rectangle Style="{StaticResource ResizeZone}" Tag="Right" Width="6" HorizontalAlignment="Right" Cursor="SizeWE"/>
         <Rectangle Style="{StaticResource ResizeZone}" Tag="Top" Height="6" VerticalAlignment="Top" Cursor="SizeNS"/>
@@ -221,17 +245,5 @@
         <Rectangle Style="{StaticResource ResizeZone}" Tag="Right,Bottom" Width="12" Height="12" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeNWSE"/>
     </Grid>
 
-    <!-- Minimized floating block -->
-    <Border x:Name="FloatingBlock"
-            Width="40" Height="40"
-            Background="Transparent"
-            Cursor="Hand"
-            Visibility="Collapsed"
-            MouseLeftButtonDown="FloatingBlock_MouseLeftButtonDown"
-            MouseRightButtonUp="FloatingBlock_MouseRightButtonUp">
-        <Image Source="pack://application:,,,/app.ico"
-               Width="40" Height="40"
-               RenderOptions.BitmapScalingMode="HighQuality"/>
-    </Border>
     </Grid>
 </Window>

@@ -67,10 +67,6 @@ public partial class SubtitleWindow : Window
     private string _lastInterim = string.Empty;
     private bool _suppressContextChanged;
 
-    // Minimized state: saves window geometry before shrinking to a 40x40 floating block
-    private bool _isMinimized;
-    private double _savedLeft, _savedTop, _savedWidth, _savedHeight;
-
     // Edge resize works in physical pixels through SetWindowPos, so a left or top drag moves and
     // resizes in one step. Setting Left and Width separately makes the far edge wobble.
     private ResizeEdge _resizeEdge;
@@ -87,12 +83,14 @@ public partial class SubtitleWindow : Window
     private Media.Brush _rowBacking = Media.Brushes.Transparent;
     private PipelineStatus? _status;
     private bool _isHovering;
+    private bool _isBackgroundHiddenWhenIdle;
     private bool _isPlaced;
 
     public event EventHandler? SettingsRequested;
     public event EventHandler? PauseToggled;
     public event EventHandler? ExitRequested;
     public event EventHandler? SwitchModeRequested;
+    public event EventHandler? HideRequested;
     public event EventHandler<string>? ContextChanged;
 
     /// <summary>The user moved or resized the window; raised once it settles.</summary>
@@ -125,8 +123,7 @@ public partial class SubtitleWindow : Window
         _geometryTimer.Tick += (_, _) =>
         {
             _geometryTimer.Stop();
-            if (!_isMinimized)
-                GeometryChanged?.Invoke(new Rect(Left, Top, ActualWidth, ActualHeight));
+            GeometryChanged?.Invoke(new Rect(Left, Top, ActualWidth, ActualHeight));
         };
 
         _levelTimer = new DispatcherTimer
@@ -169,7 +166,7 @@ public partial class SubtitleWindow : Window
 
     private void UpdateLevelMeter()
     {
-        if (!IsVisible || _isMinimized)
+        if (!IsVisible)
             return;
 
         // Square root so quiet speech still moves the bar visibly.
@@ -421,12 +418,16 @@ public partial class SubtitleWindow : Window
 
     private void UpdateChrome()
     {
-        ControlPanel.Visibility = _isHovering && !_isMinimized ? Visibility.Visible : Visibility.Collapsed;
+        ControlPanel.Visibility = _isHovering ? Visibility.Visible : Visibility.Collapsed;
         AnimatedBorder.Background = _isHovering ? _hoverBackground : _idleBackground;
 
-        // With the toolbar away, still report anything the user should act on or know about.
+        // Without the background and with no subtitles yet, these are the only signs the window is there.
+        IdleHint.Visibility = !_isHovering && _isBackgroundHiddenWhenIdle ? Visibility.Visible : Visibility.Collapsed;
+        IdleStatus.Visibility = _isHovering ? Visibility.Collapsed : Visibility.Visible;
+
         var needsAttention = _status?.State is PipelineState.Reconnecting or PipelineState.Error or PipelineState.Paused;
-        IdleStatus.Visibility = needsAttention && !_isHovering ? Visibility.Visible : Visibility.Collapsed;
+        IdleStatusText.Visibility = needsAttention ? Visibility.Visible : Visibility.Collapsed;
+        IdleStatusDot.Margin = needsAttention ? new Thickness(0, 0, 6, 0) : new Thickness(0);
     }
 
     public void ShowProvider(string sttName, string llmName, string? contextName = null)
@@ -492,6 +493,8 @@ public partial class SubtitleWindow : Window
             return;
         }
 
+        _isBackgroundHiddenWhenIdle = config.SubtitleTransparentWhenIdle;
+
         _rowStyle = new SegmentRow.RowStyle(
             config.OriginalFontSize,
             config.TranslatedFontSize,
@@ -546,48 +549,6 @@ public partial class SubtitleWindow : Window
         }
     }
 
-    // --- Minimize / Restore ---
-
-    private void Minimize()
-    {
-        _isMinimized = true;
-
-        _savedLeft = Left;
-        _savedTop = Top;
-        _savedWidth = ActualWidth;
-        _savedHeight = ActualHeight;
-
-        AnimatedBorder.Visibility = Visibility.Collapsed;
-        ResizeFrame.Visibility = Visibility.Collapsed;
-        FloatingBlock.Visibility = Visibility.Visible;
-        UpdateChrome();
-
-        var blockSize = 40;
-        Left = Left + _savedWidth - blockSize;
-        Top = Top + _savedHeight - blockSize;
-        MinWidth = blockSize;
-        MinHeight = blockSize;
-        Width = blockSize;
-        Height = blockSize;
-    }
-
-    private void Restore()
-    {
-        FloatingBlock.Visibility = Visibility.Collapsed;
-        AnimatedBorder.Visibility = Visibility.Visible;
-        ResizeFrame.Visibility = Visibility.Visible;
-
-        MinWidth = 300;
-        MinHeight = 60;
-        Width = _savedWidth;
-        Height = _savedHeight;
-        Left = _savedLeft;
-        Top = _savedTop;
-
-        _isMinimized = false;
-        UpdateChrome();
-    }
-
     // --- Hover ---
 
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -617,7 +578,7 @@ public partial class SubtitleWindow : Window
     // Preview events, because ScrollViewer marks left-button presses as handled and would swallow them.
     private void Window_PreviewMouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
     {
-        if (_isMinimized || IsInteractive(e.OriginalSource as DependencyObject))
+        if (IsInteractive(e.OriginalSource as DependencyObject))
             return;
 
         _isPressed = true;
@@ -683,27 +644,6 @@ public partial class SubtitleWindow : Window
         return null;
     }
 
-    // --- Floating block events ---
-
-    private void FloatingBlock_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
-    {
-        if (e.ClickCount == 2)
-        {
-            Restore();
-            e.Handled = true;
-            return;
-        }
-
-        DragMove();
-        e.Handled = true;
-    }
-
-    private void FloatingBlock_MouseRightButtonUp(object sender, Input.MouseButtonEventArgs e)
-    {
-        Hide();
-        e.Handled = true;
-    }
-
     // --- Edge resize ---
 
     private void ResizeZone_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
@@ -760,7 +700,7 @@ public partial class SubtitleWindow : Window
 
     private void ScheduleGeometrySave()
     {
-        if (_isMinimized || !IsLoaded)
+        if (!IsLoaded)
             return;
 
         _geometryTimer.Stop();
@@ -786,7 +726,7 @@ public partial class SubtitleWindow : Window
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
-        Minimize();
+        HideRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void ClearButton_Click(object sender, RoutedEventArgs e)

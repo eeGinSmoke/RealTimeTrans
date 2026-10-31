@@ -926,6 +926,60 @@
                 </ScrollViewer>
             </TabItem>
 
+            <!-- Hotkeys -->
+            <TabItem x:Name="TabHotkeys">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource NavGlyph}" Text="&#xE765;"/>
+                        <TextBlock Text="快捷键"/>
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer Style="{StaticResource PageScroller}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource PageTitle}" Text="快捷键"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="在任何程序里都能用，不用去托盘找。点输入框后按下新的组合键，要带 Ctrl、Alt 或 Win，功能键除外。"/>
+
+                        <Border Style="{StaticResource Card}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="130"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="10"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="10"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Style="{StaticResource SliderLabel}" Text="显示/隐藏悬浮窗"/>
+                                <TextBox x:Name="TxtHotkeyToggle" Grid.Column="1" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                         InputMethod.IsInputMethodEnabled="False"
+                                         PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
+                                <Button Grid.Column="2" Content="清除" Margin="8,0,0,0" Tag="TxtHotkeyToggle" Click="ClearHotkeyClick"/>
+
+                                <TextBlock Grid.Row="2" Style="{StaticResource SliderLabel}" Text="暂停/继续"/>
+                                <TextBox x:Name="TxtHotkeyPause" Grid.Row="2" Grid.Column="1" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                         InputMethod.IsInputMethodEnabled="False"
+                                         PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
+                                <Button Grid.Row="2" Grid.Column="2" Content="清除" Margin="8,0,0,0" Tag="TxtHotkeyPause" Click="ClearHotkeyClick"/>
+
+                                <TextBlock Grid.Row="4" Style="{StaticResource SliderLabel}" Text="打开设置"/>
+                                <TextBox x:Name="TxtHotkeySettings" Grid.Row="4" Grid.Column="1" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                         InputMethod.IsInputMethodEnabled="False"
+                                         PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
+                                <Button Grid.Row="4" Grid.Column="2" Content="清除" Margin="8,0,0,0" Tag="TxtHotkeySettings" Click="ClearHotkeyClick"/>
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Style="{StaticResource FootNote}"
+                                   Text="还可以把 RealTimeTrans.exe 固定到任务栏：程序运行时再点一次，隐藏的悬浮窗就会回来；悬浮窗已经显示时，会打开设置。"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
             <!-- Sound captions -->
             <TabItem x:Name="SoundCaptionTab">
                 <TabItem.Header>

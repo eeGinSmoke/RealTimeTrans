@@ -61,6 +61,12 @@ public class AppConfig
 
     public SoundCaptionSettings SoundCaptions { get; set; } = new();
 
+    // Global hotkeys as text such as "Ctrl+Alt+T"; empty turns one off.
+    public string HotkeyToggleOverlay { get; set; } = "Ctrl+Alt+T";
+    public string HotkeyPause { get; set; } = "Ctrl+Alt+P";
+    public string HotkeySettings { get; set; } = "Ctrl+Alt+O";
+    public bool HotkeyHintShown { get; set; }
+
     public bool IsConfigured { get; set; } = false;
 
     /// <summary>

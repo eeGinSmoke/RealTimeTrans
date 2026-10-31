@@ -67,6 +67,9 @@ RealTimeTrans/src/
 │   └── SubtitleSegment.cs      # 一句字幕的状态，以及管线状态
 ├── Services/
 │   ├── ConfigService.cs        # config.json 读写
+│   ├── HotkeyManager.cs        # 全局快捷键注册
+│   ├── HotkeyRules.cs          # 哪些组合可以做全局快捷键
+│   ├── SingleInstance.cs       # 单实例，再次启动时唤醒已运行的程序
 │   └── NativeLibraries.cs      # 单文件发布时告诉 Whisper.net 原生库在哪
 ├── SoundCaptions/
 │   ├── SoundCaptionController.cs   # 音效提示模式：连接事件监视器、规则引擎和提示栏
@@ -207,9 +210,9 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 - 底框不能换成描边或阴影：白字在白色页面上对比度是 1.0。底框深度至少 `MinRowBackingOpacity`（0.85），白底上译文对比度约 7.3、原文约 6.0
 - 打开设置时隐藏字幕窗口，否则置顶窗口会盖住设置页并挡住点击；关闭设置后恢复
 - 背景不能完全透明（`IdleBackgroundAlpha`、`ResizeZone` 都留了一点点 alpha）：Windows 会让点击穿过 alpha 为 0 的像素，鼠标就找不到窗口了
-- 鼠标移开后，重连、错误、暂停这些状态还会显示在右上角（`IdleStatus`）
+- 鼠标移开后留下四角角标（`IdleHint`，深色外沿加白色内芯，什么页面都能看见）和右上角状态点（`IdleStatus`）；重连、错误、暂停时状态点旁边还有文字
 - 位置和大小自动保存（`SubtitleLeft/Top/Width/Height`），保存设置时窗口和字幕都保留
-- 最小化模式：缩小为圆形悬浮块（40x40），双击恢复，右键彻底隐藏
+- 隐藏按钮直接隐藏窗口，没有常驻的悬浮球；靠全局快捷键或再次启动 exe 恢复
 - **点击复制**：点击字幕条目复制原文+译文到剪贴板，蓝色闪烁反馈（400ms）
 - 工具栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
 - 背景颜色：可配置颜色（5种预设）和透明度
@@ -224,7 +227,8 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 3. **Language**：源语言 / 目标语言（ComboBox 下拉选择，非自由输入）
 4. **Style**：字幕样式（字号、透明度、条数、背景颜色、预览）
 5. **Context**：翻译语境
-6. **音效提示**：规则表格、自定义按键、提示栏样式、事件监视
+6. **快捷键**：全局快捷键，任何模式都显示
+7. **音效提示**：规则表格、自定义按键、提示栏样式、事件监视
 
 - **Test Connection**：真实调用 API 测试连通性（不是只检查字段）
   - Cloud: GET `/v1/models`
@@ -233,6 +237,12 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
   - Vosk: 检查模型是否已下载
   - Translator: `TranslateAsync("Hello")` 实际调用
   - 15秒超时，测试中按钮禁用显示 "Testing..."
+
+### 全局快捷键和单实例
+
+- `HotkeyManager` 用 `RegisterHotKey` 注册，默认 `Ctrl+Alt+T` 显示/隐藏、`Ctrl+Alt+P` 暂停、`Ctrl+Alt+O` 设置，可在设置页修改。必须带 Ctrl、Alt 或 Win（功能键除外），否则会吞掉正常打字。设置打开期间暂时注销，方便录入新组合。
+- `SingleInstance` 保证只运行一份。再次启动 exe 会唤醒已运行的那份：悬浮窗隐藏就显示，已显示就打开设置，所以固定到任务栏后可以当入口用。
+- 升级 exe 前要先退出旧版，否则新版启动时只会唤醒旧版。
 
 ### TrayIcon（系统托盘）
 
@@ -308,6 +318,7 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 
 ## 注意事项
 
+- git 提交信息用中文，不加 Co-Authored-By 等署名行
 - UseWPF 和 UseWindowsForms 同时启用，需注意 `Color`/`Brushes` 类型歧义（用 `System.Windows.Media.Color` 或 `Media = System.Windows.Media` 别名）
 - `Input = System.Windows.Input` 别名用于解决 WPF/WinForms 的 MouseEventArgs 歧义
 - `Controls = System.Windows.Controls` 别名用于解决 Button/TextBlock 等类型歧义

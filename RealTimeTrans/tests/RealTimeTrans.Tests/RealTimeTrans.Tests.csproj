@@ -14,6 +14,7 @@
     <Compile Include="..\..\src\Pipeline\*.cs" Link="Linked\Pipeline\%(Filename)%(Extension)" />
     <Compile Include="..\..\src\Translation\*.cs" Link="Linked\Translation\%(Filename)%(Extension)" />
     <Compile Include="..\..\src\UI\ResizeGeometry.cs" Link="Linked\UI\ResizeGeometry.cs" />
+    <Compile Include="..\..\src\Services\HotkeyRules.cs" Link="Linked\Services\HotkeyRules.cs" />
     <Compile Include="..\..\src\Audio\AudioBuffer.cs" Link="Linked\Audio\AudioBuffer.cs" />
     <Compile Include="..\..\src\Audio\IAudioSource.cs" Link="Linked\Audio\IAudioSource.cs" />
     <Compile Include="..\..\src\STT\ISttService.cs" Link="Linked\STT\ISttService.cs" />

@@ -18,6 +18,10 @@ D:/trans/.dotnet/dotnet.exe run --project D:/trans/RealTimeTrans/src/RealTimeTra
 
 .NET SDK: `D:/trans/.dotnet/dotnet.exe`（本地安装）
 
+## 约定
+
+git 提交信息用中文，不加 Co-Authored-By 等署名行。
+
 ## 当前状态
 
 有两种互斥的工作模式：实时翻译（STT + LLM 双语字幕）和音效提示（键鼠与系统事件触发的仿 Minecraft 提示，不分析音频）。

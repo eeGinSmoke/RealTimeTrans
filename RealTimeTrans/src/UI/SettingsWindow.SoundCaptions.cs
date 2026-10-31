@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using Controls = System.Windows.Controls;
 using System.Windows.Data;
 using Input = System.Windows.Input;
 using RealTimeTrans.Models;
+using RealTimeTrans.Services;
 using RealTimeTrans.SoundCaptions.Core;
 using RealTimeTrans.SoundCaptions.Native;
 
@@ -225,9 +227,22 @@ public partial class SettingsWindow
     {
         e.Handled = true;
 
+        if (ReadChord(e) is not { } chord)
+            return;
+
+        _pendingChord = chord;
+        TxtSoundChord.Text = chord.ToString();
+    }
+
+    /// <summary>
+    /// The key combination being pressed. A modifier counts as a key of its own (Shift to sprint);
+    /// pressing another key next replaces it with the combination.
+    /// </summary>
+    private static KeyChord? ReadChord(Input.KeyEventArgs e)
+    {
         var key = e.Key == Input.Key.System ? e.SystemKey : e.Key;
         if (key is Input.Key.LWin or Input.Key.RWin or Input.Key.ImeProcessed or Input.Key.None)
-            return;
+            return null;
 
         var modifiers = KeyModifiers.None;
         var wpfModifiers = Input.Keyboard.Modifiers;
@@ -236,7 +251,6 @@ public partial class SettingsWindow
         if (wpfModifiers.HasFlag(Input.ModifierKeys.Alt)) modifiers |= KeyModifiers.Alt;
         if (wpfModifiers.HasFlag(Input.ModifierKeys.Windows)) modifiers |= KeyModifiers.Win;
 
-        // A modifier can be bound on its own (Shift to sprint). Pressing a key next replaces it with the combination.
         var (virtualKey, own) = key switch
         {
             Input.Key.LeftShift or Input.Key.RightShift => (0x10, KeyModifiers.Shift),
@@ -245,9 +259,41 @@ public partial class SettingsWindow
             _ => (Input.KeyInterop.VirtualKeyFromKey(key), KeyModifiers.None),
         };
 
-        var chord = new KeyChord(modifiers & ~own, virtualKey);
-        _pendingChord = chord;
-        TxtSoundChord.Text = chord.ToString();
+        return new KeyChord(modifiers & ~own, virtualKey);
+    }
+
+    private void HotkeyBox_PreviewKeyDown(object sender, Input.KeyEventArgs e)
+    {
+        e.Handled = true;
+
+        if (sender is not Controls.TextBox box || ReadChord(e) is not { } chord)
+            return;
+
+        // Still holding only modifiers: wait for the actual key.
+        if (chord.VirtualKey is 0x10 or 0x11 or 0x12)
+            return;
+
+        if (!HotkeyRules.IsAllowed(chord))
+        {
+            TxtStatus.Text = $"{chord} 会影响正常打字，全局快捷键要带 Ctrl、Alt 或 Win（功能键除外）。";
+            return;
+        }
+
+        var text = chord.ToString();
+        if (new[] { TxtHotkeyToggle, TxtHotkeyPause, TxtHotkeySettings }.Any(other => other != box && other.Text == text))
+        {
+            TxtStatus.Text = $"{text} 已经分配给其他操作了。";
+            return;
+        }
+
+        box.Text = text;
+        TxtStatus.Text = string.Empty;
+    }
+
+    private void ClearHotkeyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string name } && FindName(name) is Controls.TextBox box)
+            box.Clear();
     }
 
     private void AddSoundRuleClick(object sender, RoutedEventArgs e)

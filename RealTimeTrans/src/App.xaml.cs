@@ -26,6 +26,8 @@ public partial class App : System.Windows.Application
     private TranslationPipeline? _pipeline;
     private SubtitleWindow? _subtitleWindow;
     private SoundCaptionController? _soundCaptions;
+    private SingleInstance? _singleInstance;
+    private HotkeyManager? _hotkeys;
     private readonly SoundEventMonitor _soundEventMonitor = new();
     private SettingsWindow? _settingsWindow;
     private TrayIcon? _trayIcon;
@@ -36,6 +38,16 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        _singleInstance = new SingleInstance();
+        if (!_singleInstance.IsFirst)
+        {
+            _singleInstance.ActivateFirstInstance();
+            Shutdown();
+            return;
+        }
+        _singleInstance.ListenForOtherInstances(
+            () => Dispatcher.BeginInvoke(OnStartedAgain));
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -111,6 +123,10 @@ public partial class App : System.Windows.Application
         _trayIcon.SwitchScene += SwitchScene;
         _trayIcon.SetMode(Config.Mode);
 
+        _hotkeys = new HotkeyManager();
+        ApplyHotkeys();
+        ShowHotkeyHintOnce();
+
         if (NeedsTranslationSetup(Config.Mode))
         {
             ShowSettings(forceOpen: true);
@@ -124,6 +140,51 @@ public partial class App : System.Windows.Application
     // Sound captions work without any STT or LLM setup.
     private static bool NeedsTranslationSetup(AppMode mode) =>
         mode.UsesTranslation() && !Config.IsConfigured;
+
+    private void ApplyHotkeys()
+    {
+        var failed = _hotkeys?.Apply(new (string, Action)[]
+        {
+            (Config.HotkeyToggleOverlay, ToggleSubtitle),
+            (Config.HotkeyPause, TogglePause),
+            (Config.HotkeySettings, () => ShowSettings(forceOpen: false)),
+        });
+
+        if (failed is { Count: > 0 })
+            _trayIcon?.ShowNotification("RealTimeTrans", $"快捷键 {string.Join("、", failed)} 被其他程序占用，可以在设置里换一个");
+    }
+
+    private void ShowHotkeyHintOnce()
+    {
+        if (Config.HotkeyHintShown || string.IsNullOrWhiteSpace(Config.HotkeyToggleOverlay))
+            return;
+
+        Config.HotkeyHintShown = true;
+        ConfigService.Save(Config);
+        _trayIcon?.ShowNotification("RealTimeTrans", $"按 {Config.HotkeyToggleOverlay} 显示或隐藏悬浮窗");
+    }
+
+    /// <summary>
+    /// The exe was started while already running, such as from a taskbar pin: bring back the
+    /// overlays if they're hidden, otherwise open settings.
+    /// </summary>
+    private void OnStartedAgain()
+    {
+        if (_isExiting || _isRestarting) return;
+
+        if (_settingsWindow?.IsVisible == true)
+        {
+            _settingsWindow.Activate();
+        }
+        else if (_subtitleWindow?.IsVisible == false || _soundCaptions?.IsVisible == false)
+        {
+            SetOverlaysVisible(true);
+        }
+        else
+        {
+            ShowSettings(forceOpen: false);
+        }
+    }
 
     private void StartActiveMode()
     {
@@ -302,6 +363,15 @@ public partial class App : System.Windows.Application
         _subtitleWindow.SettingsRequested += (_, _) => ShowSettings(forceOpen: false);
         _subtitleWindow.PauseToggled += (_, _) => TogglePause();
         _subtitleWindow.ExitRequested += (_, _) => ExitApp();
+        _subtitleWindow.HideRequested += (_, _) =>
+        {
+            SetOverlaysVisible(false);
+
+            var hotkey = Config.HotkeyToggleOverlay;
+            _trayIcon?.ShowNotification("RealTimeTrans", string.IsNullOrWhiteSpace(hotkey)
+                ? "悬浮窗已隐藏，可以从托盘菜单恢复"
+                : $"悬浮窗已隐藏，按 {hotkey} 恢复");
+        };
         _subtitleWindow.SwitchModeRequested += (_, _) =>
             SwitchMode(Config.Mode == AppMode.Both ? AppMode.Translation : AppMode.Both);
         _subtitleWindow.ContextChanged += (_, contextName) =>
@@ -399,10 +469,14 @@ public partial class App : System.Windows.Application
 
         void RestoreActiveMode()
         {
+            ApplyHotkeys();
             if (!pipelineWasPaused) _pipeline?.Resume();
             if (!captionsWerePaused) _soundCaptions?.Resume();
             if (subtitleWasVisible) _subtitleWindow?.Show();
         }
+
+        // Hotkeys are off while settings are open, so new ones can be typed into the capture boxes.
+        _hotkeys?.Clear();
 
         _pipeline?.Pause();
         _soundCaptions?.Lock();
@@ -457,6 +531,7 @@ public partial class App : System.Windows.Application
         {
             Config = _settingsWindow.Result;
             ConfigService.Save(Config);
+            ApplyHotkeys();
             RestartActiveMode();
         }
         else if (NeedsTranslationSetup(Config.Mode) && forceOpen)
@@ -523,22 +598,24 @@ public partial class App : System.Windows.Application
     {
         if (_isExiting || _isRestarting) return;
 
-        var subtitle = _subtitleWindow;
-        var captions = _soundCaptions;
+        SetOverlaysVisible(!(_subtitleWindow?.IsVisible ?? _soundCaptions?.IsVisible ?? true));
+    }
+
+    /// <summary>Everything running shows or hides together.</summary>
+    private void SetOverlaysVisible(bool show)
+    {
+        if (_isExiting || _isRestarting) return;
 
         try
         {
-            // Everything running shows or hides together.
-            var show = !(subtitle?.IsVisible ?? captions?.IsVisible ?? true);
-
-            if (subtitle != null)
+            if (_subtitleWindow != null)
             {
-                if (show) subtitle.Show();
-                else subtitle.Hide();
+                if (show) _subtitleWindow.Show();
+                else _subtitleWindow.Hide();
                 _subtitleHiddenByUser = !show;
             }
 
-            captions?.SetVisible(show);
+            _soundCaptions?.SetVisible(show);
         }
         catch { }
     }
@@ -602,6 +679,8 @@ public partial class App : System.Windows.Application
             _soundCaptions?.Dispose();
             _soundCaptions = null;
             _soundEventMonitor.Dispose();
+            _hotkeys?.Dispose();
+            _hotkeys = null;
             _trayIcon?.Dispose();
             _trayIcon = null;
 
@@ -620,7 +699,9 @@ public partial class App : System.Windows.Application
         _audioCapture?.Dispose();
         _soundCaptions?.Dispose();
         _soundEventMonitor.Dispose();
+        _hotkeys?.Dispose();
         _trayIcon?.Dispose();
+        _singleInstance?.Dispose();
         base.OnExit(e);
     }
 

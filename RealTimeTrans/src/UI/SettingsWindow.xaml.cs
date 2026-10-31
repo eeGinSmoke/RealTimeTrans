@@ -211,6 +211,9 @@ public partial class SettingsWindow : Window
         LblOpacity.Text = config.SubtitleOpacity.ToString("0.00");
         SliderMaxEntries.Value = config.SubtitleMaxEntries;
         ChkTransparentIdle.IsChecked = config.SubtitleTransparentWhenIdle;
+        TxtHotkeyToggle.Text = config.HotkeyToggleOverlay;
+        TxtHotkeyPause.Text = config.HotkeyPause;
+        TxtHotkeySettings.Text = config.HotkeySettings;
         ChkSkipTargetLanguage.IsChecked = config.SkipTranslationForTargetLanguage;
 
         // Background color
@@ -739,6 +742,9 @@ public partial class SettingsWindow : Window
         result.SubtitleBgOpacity = Math.Round(SliderBgOpacity.Value, 2);
         result.SubtitleMaxEntries = (int)SliderMaxEntries.Value;
         result.SubtitleTransparentWhenIdle = ChkTransparentIdle.IsChecked == true;
+        result.HotkeyToggleOverlay = TxtHotkeyToggle.Text;
+        result.HotkeyPause = TxtHotkeyPause.Text;
+        result.HotkeySettings = TxtHotkeySettings.Text;
         result.SubtitleTranslatedColor = _translatedColorPicker!.Value;
         result.SubtitleOriginalColor = _originalColorPicker!.Value;
         result.SkipTranslationForTargetLanguage = ChkSkipTargetLanguage.IsChecked == true;

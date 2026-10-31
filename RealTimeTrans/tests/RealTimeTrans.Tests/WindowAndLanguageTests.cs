@@ -1,5 +1,7 @@
 using RealTimeTrans.Models;
 using RealTimeTrans.Pipeline;
+using RealTimeTrans.Services;
+using RealTimeTrans.SoundCaptions.Core;
 using RealTimeTrans.STT;
 using RealTimeTrans.UI;
 using Xunit;
@@ -265,5 +267,52 @@ public class TextColorTests
     public void WhiteTextOnWhitePage_WithNoBox_HasNoContrast()
     {
         Assert.Equal(1.0, TextColor.WorstContrast("#FFFFFF", 1.0, "#000000", 0.0, 1.0), 1);
+    }
+}
+
+public class HotkeyTests
+{
+    [Theory]
+    [InlineData("Ctrl+Alt+T", true)]
+    [InlineData("Ctrl+T", true)]
+    [InlineData("Alt+F4", true)]
+    [InlineData("Win+Y", true)]
+    [InlineData("Ctrl+Shift+P", true)]
+    [InlineData("F9", true)]
+    [InlineData("Shift+F2", true)]
+    [InlineData("T", false)]
+    [InlineData("Shift+T", false)]
+    [InlineData("Space", false)]
+    [InlineData("Ctrl", false)]
+    [InlineData("Ctrl+Shift", false)]
+    public void GlobalHotkeys_MustNotHijackTyping(string text, bool allowed)
+    {
+        Assert.True(KeyChord.TryParse(text, out var chord));
+        Assert.Equal(allowed, HotkeyRules.IsAllowed(chord));
+    }
+
+    [Theory]
+    [InlineData(KeyModifiers.None, 0u)]
+    [InlineData(KeyModifiers.Alt, 1u)]
+    [InlineData(KeyModifiers.Ctrl, 2u)]
+    [InlineData(KeyModifiers.Shift, 4u)]
+    [InlineData(KeyModifiers.Win, 8u)]
+    [InlineData(KeyModifiers.Ctrl | KeyModifiers.Alt, 3u)]
+    public void Modifiers_UseTheWindowsFlags(KeyModifiers modifiers, uint flags) =>
+        Assert.Equal(flags, HotkeyRules.ToWin32Modifiers(modifiers));
+
+    [Fact]
+    public void DefaultHotkeys_AreValidAndDifferent()
+    {
+        var config = new AppConfig();
+        var defaults = new[] { config.HotkeyToggleOverlay, config.HotkeyPause, config.HotkeySettings };
+
+        Assert.Equal(3, defaults.Distinct().Count());
+        foreach (var text in defaults)
+        {
+            Assert.True(KeyChord.TryParse(text, out var chord), text);
+            Assert.True(HotkeyRules.IsAllowed(chord), text);
+            Assert.Equal(text, chord.ToString());
+        }
     }
 }
