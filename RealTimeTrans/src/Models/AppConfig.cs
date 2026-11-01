@@ -50,6 +50,9 @@ public class AppConfig
     /// <summary>Show sentences already in the target language directly, without calling the LLM.</summary>
     public bool SkipTranslationForTargetLanguage { get; set; } = true;
 
+    /// <summary>Capture programs directly, so subtitles keep coming with the system muted.</summary>
+    public bool CaptureIgnoresSystemVolume { get; set; }
+
     // Saved subtitle window geometry; null means the default position above the taskbar.
     public double? SubtitleLeft { get; set; }
     public double? SubtitleTop { get; set; }

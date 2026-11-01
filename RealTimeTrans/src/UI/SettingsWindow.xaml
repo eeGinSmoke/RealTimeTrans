@@ -570,6 +570,11 @@
                             </UniformGrid>
                         </Border>
 
+                        <CheckBox x:Name="ChkIgnoreSystemVolume" Margin="2,0,0,4"
+                                  Content="电脑静音时也识别（实验）"/>
+                        <TextBlock Style="{StaticResource FootNote}" Margin="2,0,0,12"
+                                   Text="直接听各个程序的声音，不经过输出设备，所以系统音量和静音应该不影响识别。音量合成器里单独静音某个程序时，可能仍然听不到它。"/>
+
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <!-- Cloud fields -->

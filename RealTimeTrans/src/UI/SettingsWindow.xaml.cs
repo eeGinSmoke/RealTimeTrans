@@ -215,6 +215,7 @@ public partial class SettingsWindow : Window
         TxtHotkeyPause.Text = config.HotkeyPause;
         TxtHotkeySettings.Text = config.HotkeySettings;
         ChkSkipTargetLanguage.IsChecked = config.SkipTranslationForTargetLanguage;
+        ChkIgnoreSystemVolume.IsChecked = config.CaptureIgnoresSystemVolume;
 
         // Background color
         BgBlack.IsChecked = config.SubtitleBgColor == "#000000";
@@ -748,6 +749,7 @@ public partial class SettingsWindow : Window
         result.SubtitleTranslatedColor = _translatedColorPicker!.Value;
         result.SubtitleOriginalColor = _originalColorPicker!.Value;
         result.SkipTranslationForTargetLanguage = ChkSkipTargetLanguage.IsChecked == true;
+        result.CaptureIgnoresSystemVolume = ChkIgnoreSystemVolume.IsChecked == true;
 
         // Saving in sound caption mode says nothing about whether translation has been set up.
         result.IsConfigured = _original.IsConfigured || mode.UsesTranslation();

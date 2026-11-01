@@ -12,7 +12,7 @@ namespace RealTimeTrans.Audio;
 /// </summary>
 public class AudioCapture : IAudioSource
 {
-    private WasapiLoopbackCapture? _capture;
+    private IWaveIn? _capture;
     private AudioBuffer _audioBuffer;
 
     // Target format for Whisper
@@ -41,6 +41,13 @@ public class AudioCapture : IAudioSource
     private float _peakSinceTake;
     private string? _captureDeviceId;
     private string? _captureDeviceName;
+    private bool _isProcessLoopback;
+
+    /// <summary>
+    /// Listen to programs directly instead of to the output device, so system volume and mute
+    /// shouldn't matter. Falls back to the device if Windows refuses. Set before Start.
+    /// </summary>
+    public bool IgnoreSystemVolume { get; set; }
 
     public event EventHandler? CaptureStopped;
     public event Action<string>? Notice;
@@ -69,7 +76,12 @@ public class AudioCapture : IAudioSource
             }
 
             AppLog.Write("输出设备音量: " + string.Join("，", endpoints.Select((d, i) =>
-                $"{d.FriendlyName}={peaks[i]:0.000}{(d.ID == captureId ? "(捕获中)" : string.Empty)}")));
+                $"{d.FriendlyName}={peaks[i]:0.000} 静音={d.AudioEndpointVolume.Mute} 音量={d.AudioEndpointVolume.MasterVolumeLevelScalar:0.00}" +
+                (d.ID == captureId ? "(默认)" : string.Empty))));
+
+            // Already listening to every program, so another device's sound tells nothing here.
+            if (_isProcessLoopback)
+                return null;
 
             string? soundingElsewhere = null;
             for (var i = 0; i < endpoints.Count; i++)
@@ -77,7 +89,9 @@ public class AudioCapture : IAudioSource
                 if (peaks[i] < AudibleMeterLevel)
                     continue;
                 if (endpoints[i].ID == captureId)
-                    return $"「{_captureDeviceName}」在放声音但捕获不到，播放器可能开了独占模式";
+                    return endpoints[i].AudioEndpointVolume.Mute
+                        ? "系统已静音，听不到声音。可在设置里打开“电脑静音时也识别”"
+                        : $"「{_captureDeviceName}」在放声音但捕获不到，播放器可能开了独占模式";
                 soundingElsewhere ??= endpoints[i].FriendlyName;
             }
 
@@ -153,7 +167,35 @@ public class AudioCapture : IAudioSource
     private void OpenCapture()
     {
         var device = WasapiLoopbackCapture.GetDefaultLoopbackCaptureDevice();
-        var capture = new WasapiLoopbackCapture(device);
+        var capture = StartBestCapture(device);
+
+        _capture = capture;
+        _captureDeviceId = device.ID;
+        _captureDeviceName = device.FriendlyName;
+        _isProcessLoopback = capture is ProcessLoopbackCapture;
+        AppLog.Write($"开始捕获: 方式={(_isProcessLoopback ? "进程环回" : "设备环回")} 设备={device.FriendlyName} 格式={capture.WaveFormat}");
+    }
+
+    private IWaveIn StartBestCapture(MMDevice device)
+    {
+        if (IgnoreSystemVolume)
+        {
+            try
+            {
+                return StartCapture(new ProcessLoopbackCapture());
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"进程环回启动失败，改用设备环回: {ex}");
+                Notice?.Invoke("这台电脑用不了“静音也能识别”，已改回普通捕获");
+            }
+        }
+
+        return StartCapture(new WasapiLoopbackCapture(device));
+    }
+
+    private IWaveIn StartCapture(IWaveIn capture)
+    {
         capture.DataAvailable += OnDataAvailable;
         capture.RecordingStopped += OnRecordingStopped;
         try
@@ -167,10 +209,7 @@ public class AudioCapture : IAudioSource
             capture.Dispose();
             throw;
         }
-        _capture = capture;
-        _captureDeviceId = device.ID;
-        _captureDeviceName = device.FriendlyName;
-        AppLog.Write($"开始捕获: 设备={device.FriendlyName} 格式={capture.WaveFormat}");
+        return capture;
     }
 
     private void CloseCapture()
@@ -251,7 +290,7 @@ public class AudioCapture : IAudioSource
     // ---------------------------------------------------------------
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        if (e.BytesRecorded == 0 || sender is not WasapiLoopbackCapture capture)
+        if (e.BytesRecorded == 0 || sender is not IWaveIn capture)
             return;
 
         // WASAPI loopback always delivers 32-bit IEEE float samples.

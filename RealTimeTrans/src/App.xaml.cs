@@ -280,7 +280,7 @@ public partial class App : System.Windows.Application
     private void StartTranslation()
     {
         _audioBuffer = new AudioBuffer();
-        _audioCapture = new AudioCapture(_audioBuffer);
+        _audioCapture = new AudioCapture(_audioBuffer) { IgnoreSystemVolume = Config.CaptureIgnoresSystemVolume };
         _audioCapture.Notice += msg => _trayIcon?.ShowNotification("RealTimeTrans", msg);
 
         var isStreaming = Config.SttProvider is SttProviderType.StreamingDeepgram or SttProviderType.StreamingVosk;
