@@ -11,7 +11,15 @@ RealTimeTrans/publish/
 test-build/
 release/
 Config/
+Logs/
+/Models/
+/RealTimeTrans/Models/
 error.log
+
+# Local credentials
+.env
+.env.*
+!.env.example
 
 # Local Claude Code permissions
 .claude/settings.local.json
