@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using RealTimeTrans.Models;
+using RealTimeTrans.Services;
 using Whisper.net;
 
 namespace RealTimeTrans.STT;
@@ -75,8 +76,10 @@ public class LocalWhisperService : ISttService, IDisposable
                 await DownloadModelAsync();
             }
 
+            var started = Stopwatch.StartNew();
             _factory = WhisperFactory.FromPath(_modelPath);
             _initialized = true;
+            AppLog.Write($"Whisper 模型已加载: {_modelName}，用时 {started.ElapsedMilliseconds}ms");
         }
         finally
         {

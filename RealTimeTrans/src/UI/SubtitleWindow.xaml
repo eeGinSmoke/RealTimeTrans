@@ -9,7 +9,7 @@
         Topmost="True"
         ShowInTaskbar="False"
         ShowActivated="False"
-        MinWidth="300" MinHeight="60"
+        MinWidth="160" MinHeight="60"
         Width="800" Height="300"
         MouseEnter="Window_MouseEnter"
         MouseLeave="Window_MouseLeave"
@@ -116,7 +116,6 @@
                     <TextBlock x:Name="IdleStatusText"
                                FontSize="11"
                                Foreground="White"
-                               MaxWidth="320"
                                TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
@@ -153,7 +152,8 @@
                                    VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1"
+                    <StackPanel x:Name="StatusPanel"
+                                Grid.Column="1"
                                 Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
@@ -214,7 +214,14 @@
                                 Content="&#xE7E8;"
                                 ToolTip="退出软件"
                                 Style="{StaticResource OverlayButtonStyle}"
-                                Click="ExitButton_Click"/>
+                                Click="ExitButton_Click"
+                                Margin="0,0,4,0"/>
+                        <Button x:Name="OverflowButton"
+                                Content="&#xE712;"
+                                ToolTip="更多"
+                                Visibility="Collapsed"
+                                Style="{StaticResource OverlayButtonStyle}"
+                                Click="OverflowButton_Click"/>
                     </StackPanel>
                 </Grid>
             </Border>

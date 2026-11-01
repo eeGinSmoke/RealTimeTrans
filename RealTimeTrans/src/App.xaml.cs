@@ -53,6 +53,7 @@ public partial class App : System.Windows.Application
         {
             var ex = args.Exception;
             System.Diagnostics.Debug.WriteLine($"UI unhandled exception: {ex}");
+            AppLog.Write($"界面未处理异常: {ex}");
             try
             {
                 var logPath = System.IO.Path.Combine(AppContext.BaseDirectory, "error.log");
@@ -71,11 +72,13 @@ public partial class App : System.Windows.Application
         {
             var ex = args.ExceptionObject as Exception;
             System.Diagnostics.Debug.WriteLine($"Domain unhandled exception: {ex}");
+            AppLog.Write($"未处理异常: {ex}");
         };
 
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
             System.Diagnostics.Debug.WriteLine($"Unobserved task exception: {args.Exception}");
+            AppLog.Write($"后台任务异常: {args.Exception}");
             args.SetObserved();
         };
 
@@ -109,6 +112,9 @@ public partial class App : System.Windows.Application
         }
 
         SoundCaptionPresets.Normalize(Config.SoundCaptions);
+
+        var exePath = Environment.ProcessPath;
+        AppLog.Write($"启动: exe时间={(exePath == null ? "?" : System.IO.File.GetLastWriteTime(exePath).ToString("yyyy-MM-dd HH:mm:ss"))} 模式={Config.Mode}");
 
         _soundEventMonitor.ErrorOccurred += msg => _trayIcon?.ShowNotification("RealTimeTrans", msg);
 
@@ -297,6 +303,10 @@ public partial class App : System.Windows.Application
                 () => CreateTranslatorService());
         }
 
+        AppLog.Write($"开始翻译: 识别={Config.SttProvider} 模型={Config.LocalWhisperModel} 源语言={Config.SourceLangCode} 目标语言={Config.TargetLang} 翻译模型={GetActiveTranslatorLlm()?.Model}");
+
+        _pipeline.DiagnosticWritten += AppLog.Write;
+
         _pipeline.SourceLang = Config.SourceLang;
         _pipeline.TargetLang = Config.TargetLang;
         _pipeline.SourceLangCode = Config.SourceLangCode;
@@ -332,6 +342,8 @@ public partial class App : System.Windows.Application
 
         _pipeline.StatusChanged += status =>
         {
+            if (status.State is not (PipelineState.Listening or PipelineState.Recognizing or PipelineState.Translating))
+                AppLog.Write($"状态: {status.State} {status.Message}");
             _subtitleWindow?.SetStatus(status);
         };
 

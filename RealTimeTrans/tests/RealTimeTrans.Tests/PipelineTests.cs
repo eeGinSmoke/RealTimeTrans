@@ -13,6 +13,10 @@ internal sealed class FakeAudioSource : IAudioSource
     public bool IsCapturing { get; private set; }
     public float CurrentLevel => 0f;
     public Exception? StartFailure { get; set; }
+    public float Peak { get; set; }
+    public string? SilenceReason { get; set; }
+    public float TakePeak() => Peak;
+    public string? DiagnoseSilence() => SilenceReason;
 #pragma warning disable CS0067
     public event EventHandler? CaptureStopped;
     public event Action<string>? Notice;
@@ -88,8 +92,16 @@ internal sealed class ControlledTranslator : ITranslatorService
 internal sealed class FakeBatchStt : ISttService
 {
     private readonly string _text;
+    public int Calls;
+    public byte[]? LastAudio;
+    public Exception? Failure { get; set; }
     public FakeBatchStt(string text) => _text = text;
-    public Task<string> TranscribeAsync(AudioChunk chunk, CancellationToken ct) => Task.FromResult(_text);
+    public Task<string> TranscribeAsync(AudioChunk chunk, CancellationToken ct)
+    {
+        LastAudio = chunk.Data;
+        Interlocked.Increment(ref Calls);
+        return Failure != null ? Task.FromException<string>(Failure) : Task.FromResult(_text);
+    }
     public Task<bool> TestConnectionAsync(CancellationToken ct) => Task.FromResult(true);
 }
 
@@ -427,6 +439,176 @@ public class BatchPipelineTests
         h.Translator.Finish("spoken", "说的话");
         await PipelineHarness.Until(() => h.Last("spoken").State == SegmentState.Done, "done");
     }
+
+    private static byte[] Pcm(short sample, int bytes = 3200)
+    {
+        var data = new byte[bytes];
+        for (var i = 0; i + 1 < bytes; i += 2)
+        {
+            data[i] = (byte)(sample & 0xFF);
+            data[i + 1] = (byte)(sample >> 8);
+        }
+        return data;
+    }
+
+    private static PipelineHarness Harness(FakeBatchStt stt) => new(self =>
+        new TranslationPipeline(self.Audio, self.Buffer, () => stt, () => self.Translator)
+        {
+            ChunkDurationSeconds = 0.1,
+        });
+
+    [Fact]
+    public async Task QuietAudio_AtLowSystemVolume_StillReachesRecognition_AtANormalLevel()
+    {
+        var stt = new FakeBatchStt("spoken");
+        await using var h = Harness(stt);
+        await h.Pipeline.StartAsync();
+
+        // About -50 dBFS, which the old loudness threshold threw away as silence.
+        var quiet = Pcm(100);
+        h.Buffer.Write(quiet, 0, quiet.Length);
+
+        await PipelineHarness.Until(() => stt.Calls > 0, "chunk sent to STT");
+        Assert.True(AudioLevels.Peak(stt.LastAudio!) > 0.5f);
+    }
+
+    [Fact]
+    public async Task DigitalSilence_IsNotSentToRecognition()
+    {
+        var stt = new FakeBatchStt("spoken");
+        await using var h = Harness(stt);
+        var log = new ConcurrentQueue<string>();
+        h.Pipeline.DiagnosticWritten += log.Enqueue;
+        h.Pipeline.AudioCheckInterval = TimeSpan.FromMilliseconds(20);
+        await h.Pipeline.StartAsync();
+
+        var silence = new byte[3200];
+        h.Buffer.Write(silence, 0, silence.Length);
+
+        await PipelineHarness.Until(() => log.Any(l => l.Contains("静音跳过=1")), "silent chunk counted");
+        Assert.Equal(0, stt.Calls);
+    }
+
+    [Theory]
+    [InlineData("[BLANK_AUDIO]")]
+    [InlineData(" (upbeat music) ")]
+    public async Task NonSpeechLabel_GetsNoRow(string label)
+    {
+        var stt = new FakeBatchStt(label);
+        await using var h = Harness(stt);
+        await h.Pipeline.StartAsync();
+
+        var loud = Pcm(0x4000);
+        h.Buffer.Write(loud, 0, loud.Length);
+
+        await PipelineHarness.Until(() => stt.Calls > 0, "chunk sent to STT");
+        await Task.Delay(50);
+        Assert.Empty(h.Segments);
+    }
+
+    [Fact]
+    public async Task RecognitionError_StaysOnTheWindow_UntilAChunkSucceeds()
+    {
+        var stt = new FakeBatchStt("spoken") { Failure = new InvalidOperationException("no model") };
+        await using var h = Harness(stt);
+        await h.Pipeline.StartAsync();
+
+        var loud = Pcm(0x4000);
+        h.Buffer.Write(loud, 0, loud.Length);
+        await PipelineHarness.Until(() => h.Statuses.Last() is { State: PipelineState.Error } s && s.Message.Contains("no model"), "error status");
+
+        stt.Failure = null;
+        h.Buffer.Write(loud, 0, loud.Length);
+        await PipelineHarness.Until(() => h.Statuses.Any(s => s.State == PipelineState.Translating), "recovered");
+    }
+}
+
+public class AudioCheckTests
+{
+    [Fact]
+    public async Task SoundThatCaptureCantHear_ShowsWhy_UntilAudioComesBack()
+    {
+        await using var h = new PipelineHarness();
+        h.Pipeline.AudioCheckInterval = TimeSpan.FromMilliseconds(10);
+        h.Audio.SilenceReason = "声音在别的设备上";
+        await h.Pipeline.StartAsync();
+
+        await PipelineHarness.Until(() => h.Statuses.Last() is { State: PipelineState.AudioProblem, Message: "声音在别的设备上" }, "problem shown");
+
+        h.Audio.Peak = 0.2f;
+        await PipelineHarness.Until(() => h.Statuses.Last().State == PipelineState.Listening, "problem cleared");
+    }
+
+    [Fact]
+    public async Task WhilePaused_SilenceIsExpected()
+    {
+        await using var h = new PipelineHarness();
+        h.Pipeline.AudioCheckInterval = TimeSpan.FromMilliseconds(10);
+        h.Audio.SilenceReason = "声音在别的设备上";
+        await h.Pipeline.StartAsync();
+        h.Pipeline.Pause();
+
+        await Task.Delay(60);
+        Assert.Equal(PipelineState.Paused, h.Statuses.Last().State);
+    }
+}
+
+public class AudioLevelsTests
+{
+    private static byte[] Samples(params short[] samples)
+    {
+        var data = new byte[samples.Length * 2];
+        Buffer.BlockCopy(samples, 0, data, 0, data.Length);
+        return data;
+    }
+
+    [Fact]
+    public void Peak_FindsLargestSampleOfEitherSign()
+    {
+        Assert.Equal(0.5f, AudioLevels.Peak(Samples(100, -16384, 200)));
+        Assert.Equal(1f, AudioLevels.Peak(Samples(short.MinValue)));
+        Assert.Equal(0f, AudioLevels.Peak(Array.Empty<byte>()));
+    }
+
+    [Fact]
+    public void Normalize_RaisesQuietAudio_KeepingItsShape()
+    {
+        var result = new short[2];
+        Buffer.BlockCopy(AudioLevels.Normalize(Samples(1000, -500)), 0, result, 0, 4);
+
+        Assert.InRange(result[0] / 32768f, 0.69f, 0.71f);
+        Assert.Equal(result[0] / -2.0, result[1], 1.0);
+    }
+
+    [Fact]
+    public void Normalize_LeavesLoudAudioAndSilenceAlone()
+    {
+        var loud = Samples(30000, -30000);
+        Assert.Same(loud, AudioLevels.Normalize(loud));
+
+        var silence = Samples(0, 0);
+        Assert.Same(silence, AudioLevels.Normalize(silence));
+    }
+
+    [Fact]
+    public void Normalize_LimitsGain_SoNoiseFloorStaysSmall()
+    {
+        var result = new short[1];
+        Buffer.BlockCopy(AudioLevels.Normalize(Samples(1)), 0, result, 0, 2);
+        Assert.Equal(200, result[0]);
+    }
+
+    [Theory]
+    [InlineData("[BLANK_AUDIO]", true)]
+    [InlineData("[Music] (applause)", true)]
+    [InlineData("（音乐）", true)]
+    [InlineData("♪ ♪", true)]
+    [InlineData("...", true)]
+    [InlineData("(laughs) hello there", false)]
+    [InlineData("今天天气真好", false)]
+    [InlineData("3", false)]
+    public void NonSpeechLabels_AreToldFromSpeech(string text, bool expected) =>
+        Assert.Equal(expected, AudioLevels.IsOnlyNonSpeechLabels(text));
 }
 
 public class InterimTextTests

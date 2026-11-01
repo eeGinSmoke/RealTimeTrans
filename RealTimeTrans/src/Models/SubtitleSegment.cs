@@ -26,7 +26,8 @@ public enum PipelineState
     Translating,
     Reconnecting,
     Paused,
-    Error
+    Error,
+    AudioProblem
 }
 
 public sealed record PipelineStatus(PipelineState State, string Message);

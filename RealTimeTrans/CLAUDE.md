@@ -133,6 +133,14 @@ Core Audio 通知（音量、静音、默认设备）
 - 提示栏淡出用 50ms 定时器而不是 WPF 动画，避免分层窗口在游戏上方每帧重绘。
 - 通知检测靠窗口类名和标题匹配，属于尽力而为，Windows 版本或语言不同可能失效。
 
+## 排查“不出字”
+
+运行日志在 exe 旁边的 `Logs/trans.log`（超过 2MB 轮换成 `.old`），只记状态、音量和错误，不记识别文字、译文、Key 和按键。每行 `音频:` 显示峰值、送识别、静音跳过、无语音结果和出字的累计数，先看数字卡在哪一步。
+
+- 系统音量会影响 Loopback 捕获的电平，所以 `AudioLevels` 只把接近数字静音的片段当静音，不能用响度判断有没有人说话。
+- 听不到声音时，`AudioCapture.DiagnoseSilence` 读各输出设备的音量表，判断声音是否在别的设备上、或被独占模式挡住，结果显示在字幕窗口上。
+- 识别错误和音频问题一定要显示在窗口上：Windows 在全屏视频时会压住通知，只发托盘通知等于没提示。
+
 ## 数据流
 
 ### 批处理模式 (Local Whisper / Cloud Whisper)
@@ -140,7 +148,7 @@ Core Audio 通知（音量、静音、默认设备）
 ```
 AudioCapture (WASAPI Loopback 系统音频)
   → AudioBuffer (环形缓冲，5秒切片，0.5秒重叠)
-  → TranslationPipeline.CaptureLoop (静音检测，阈值 0.005)
+  → TranslationPipeline.CaptureLoop (峰值低于 0.0005 才算静音，其余音频归一化后送识别)
   → Channel<AudioChunk>
   → ISttService.TranscribeAsync (本地 Whisper 或云端 API，每次发完整 WAV)
   → StartSegment (识别完马上占位) → TranslateSegmentAsync (SSE 流式，逐步更新同一行)
@@ -214,7 +222,8 @@ System prompt 动态生成：`"Translate from {sourceLang} to {targetLang}. Outp
 - 位置和大小自动保存（`SubtitleLeft/Top/Width/Height`），保存设置时窗口和字幕都保留
 - 隐藏按钮直接隐藏窗口，没有常驻的悬浮球；靠全局快捷键或再次启动 exe 恢复
 - **点击复制**：点击字幕条目复制原文+译文到剪贴板，蓝色闪烁反馈（400ms）
-- 工具栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
+- 工具栏：暂停按钮、状态灯（绿=监听，蓝=识别或翻译，黄=重连或听不到声音，红=错误，灰=暂停或启动中）、STT · LLM 名称、状态文字、音量条
+- 窗口变窄时工具栏按 `_toolbarSlots` 的顺序让位：先隐藏名称和状态文字，再把语境和按钮收进“更多”菜单，暂停和状态灯始终保留（宽度计算在 `ToolbarLayout`）
 - 背景颜色：可配置颜色（5种预设）和透明度
 - 字体颜色：译文和原文分开设置，预设色和自定义 #RRGGBB（`TextColorPicker`）；`TextColor.WorstContrast` 算出太接近背景时，设置页显示提醒
 

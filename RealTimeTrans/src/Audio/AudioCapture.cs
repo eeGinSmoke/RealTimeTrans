@@ -1,4 +1,6 @@
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using RealTimeTrans.Services;
 
 namespace RealTimeTrans.Audio;
 
@@ -23,6 +25,11 @@ public class AudioCapture : IAudioSource
     private const int RetryDelayMs = 2000;
     private const long LevelStaleAfterMs = 300;
 
+    // Output device meters show the current instant, so a pause between words reads as silence.
+    private const int MeterSamples = 5;
+    private const int MeterSampleIntervalMs = 100;
+    private const float AudibleMeterLevel = 0.01f;
+
     private readonly object _captureLock = new();
     private DefaultRenderDeviceWatcher? _deviceWatcher;
     private bool _wantCapture;
@@ -31,12 +38,59 @@ public class AudioCapture : IAudioSource
 
     private float _level;
     private long _levelTick;
+    private float _peakSinceTake;
+    private string? _captureDeviceId;
+    private string? _captureDeviceName;
 
     public event EventHandler? CaptureStopped;
     public event Action<string>? Notice;
 
     public float CurrentLevel =>
         Environment.TickCount64 - Volatile.Read(ref _levelTick) > LevelStaleAfterMs ? 0f : Volatile.Read(ref _level);
+
+    public float TakePeak() => Interlocked.Exchange(ref _peakSinceTake, 0f);
+
+    public string? DiagnoseSilence()
+    {
+        var captureId = _captureDeviceId;
+        if (captureId == null)
+            return null;
+
+        using var enumerator = new MMDeviceEnumerator();
+        var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+        try
+        {
+            var peaks = new float[endpoints.Count];
+            for (var sample = 0; sample < MeterSamples; sample++)
+            {
+                for (var i = 0; i < endpoints.Count; i++)
+                    peaks[i] = Math.Max(peaks[i], endpoints[i].AudioMeterInformation.MasterPeakValue);
+                Thread.Sleep(MeterSampleIntervalMs);
+            }
+
+            AppLog.Write("输出设备音量: " + string.Join("，", endpoints.Select((d, i) =>
+                $"{d.FriendlyName}={peaks[i]:0.000}{(d.ID == captureId ? "(捕获中)" : string.Empty)}")));
+
+            string? soundingElsewhere = null;
+            for (var i = 0; i < endpoints.Count; i++)
+            {
+                if (peaks[i] < AudibleMeterLevel)
+                    continue;
+                if (endpoints[i].ID == captureId)
+                    return $"「{_captureDeviceName}」在放声音但捕获不到，播放器可能开了独占模式";
+                soundingElsewhere ??= endpoints[i].FriendlyName;
+            }
+
+            return soundingElsewhere != null
+                ? $"声音在「{soundingElsewhere}」上播放，这里只听默认输出设备「{_captureDeviceName}」"
+                : null;
+        }
+        finally
+        {
+            foreach (var endpoint in endpoints)
+                endpoint.Dispose();
+        }
+    }
 
     /// <summary>
     /// Whether the capture is currently running.
@@ -98,7 +152,8 @@ public class AudioCapture : IAudioSource
 
     private void OpenCapture()
     {
-        var capture = new WasapiLoopbackCapture();
+        var device = WasapiLoopbackCapture.GetDefaultLoopbackCaptureDevice();
+        var capture = new WasapiLoopbackCapture(device);
         capture.DataAvailable += OnDataAvailable;
         capture.RecordingStopped += OnRecordingStopped;
         try
@@ -113,6 +168,9 @@ public class AudioCapture : IAudioSource
             throw;
         }
         _capture = capture;
+        _captureDeviceId = device.ID;
+        _captureDeviceName = device.FriendlyName;
+        AppLog.Write($"开始捕获: 设备={device.FriendlyName} 格式={capture.WaveFormat}");
     }
 
     private void CloseCapture()
@@ -122,6 +180,7 @@ public class AudioCapture : IAudioSource
             return;
 
         _capture = null;
+        _captureDeviceId = null;
         capture.DataAvailable -= OnDataAvailable;
         capture.RecordingStopped -= OnRecordingStopped;
 
@@ -175,6 +234,7 @@ public class AudioCapture : IAudioSource
                 catch (Exception ex)
                 {
                     System.Diagnostics.Debug.WriteLine($"AudioCapture restart failed: {ex.Message}");
+                    AppLog.Write($"重启捕获失败: {ex.Message}");
                     if (!warned)
                     {
                         warned = true;
@@ -201,6 +261,8 @@ public class AudioCapture : IAudioSource
 
         Volatile.Write(ref _level, peak);
         Volatile.Write(ref _levelTick, Environment.TickCount64);
+        if (peak > Volatile.Read(ref _peakSinceTake))
+            Volatile.Write(ref _peakSinceTake, peak);
 
         if (resampled.Length > 0)
         {
@@ -214,6 +276,7 @@ public class AudioCapture : IAudioSource
         {
             System.Diagnostics.Debug.WriteLine(
                 $"AudioCapture recording stopped with error: {e.Exception.Message}");
+            AppLog.Write($"捕获中断: {e.Exception.Message}");
 
             ScheduleRestart("音频捕获已恢复");
         }

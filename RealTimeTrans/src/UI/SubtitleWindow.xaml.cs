@@ -31,6 +31,9 @@ public partial class SubtitleWindow : Window
     private const double RowOpacityStep = 0.05;
     private const double FollowTailTolerance = 2;
 
+    // Window padding, the idle status box's padding and its dot.
+    private const double IdleStatusTextReservedWidth = 58;
+
     // Not zero: Windows passes clicks through pixels with zero alpha, and the mouse must still find the window.
     private const byte IdleBackgroundAlpha = 4;
 
@@ -86,6 +89,12 @@ public partial class SubtitleWindow : Window
     private bool _isBackgroundHiddenWhenIdle;
     private bool _isPlaced;
 
+    // Toolbar entries in the order they give way as the window narrows. Pause and the status dot
+    // always stay. Entries with a label move to the overflow menu; the others only inform.
+    private readonly (FrameworkElement Item, string? MenuLabel)[] _toolbarSlots;
+    private int _droppedToolbarSlots;
+    private Controls.ContextMenu? _overflowMenu;
+
     public event EventHandler? SettingsRequested;
     public event EventHandler? PauseToggled;
     public event EventHandler? ExitRequested;
@@ -103,14 +112,26 @@ public partial class SubtitleWindow : Window
     {
         InitializeComponent();
 
+        _toolbarSlots = new (FrameworkElement, string?)[]
+        {
+            (ProviderText, null),
+            (StatusPanel, null),
+            (ContextComboBox, "翻译语境"),
+            (SwitchModeButton, "开关音效提示"),
+            (SettingsButton, "设置"),
+            (ClearButton, "清空字幕"),
+            (CloseButton, "隐藏悬浮窗"),
+            (ExitButton, "退出软件"),
+        };
+
         _hideControlTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromSeconds(1.2)
         };
         _hideControlTimer.Tick += (_, _) =>
         {
-            if (ContextComboBox.IsDropDownOpen)
-                return; // Its popup sits outside the window, so the mouse "left" while using it
+            if (ContextComboBox.IsDropDownOpen || _overflowMenu?.IsOpen == true)
+                return; // Popups sit outside the window, so the mouse "left" while using them
 
             _hideControlTimer.Stop();
             SetHovering(false);
@@ -142,7 +163,7 @@ public partial class SubtitleWindow : Window
 
     private void PlaceWindow(AppConfig config)
     {
-        if (config.SubtitleWidth is >= 300)
+        if (config.SubtitleWidth >= MinWidth)
             Width = config.SubtitleWidth.Value;
         if (config.SubtitleHeight is >= 60)
             Height = config.SubtitleHeight.Value;
@@ -395,7 +416,7 @@ public partial class SubtitleWindow : Window
         {
             PipelineState.Listening => Media.Color.FromRgb(0x4C, 0xAF, 0x50),
             PipelineState.Recognizing or PipelineState.Translating => Media.Color.FromRgb(0x21, 0x96, 0xF3),
-            PipelineState.Reconnecting => Media.Color.FromRgb(0xFF, 0xB3, 0x00),
+            PipelineState.Reconnecting or PipelineState.AudioProblem => Media.Color.FromRgb(0xFF, 0xB3, 0x00),
             PipelineState.Error => Media.Color.FromRgb(0xE5, 0x39, 0x35),
             _ => Media.Color.FromRgb(0x9E, 0x9E, 0x9E),
         });
@@ -404,7 +425,9 @@ public partial class SubtitleWindow : Window
 
         StatusText.Text = status.Message;
         StatusText.ToolTip = string.IsNullOrEmpty(status.Message) ? null : status.Message;
+        StatusDot.ToolTip = StatusText.ToolTip; // Still readable once the status text has given way
         IdleStatusText.Text = status.Message;
+        IdleStatusText.ToolTip = StatusText.ToolTip;
         PauseToggleButton.Content = status.State == PipelineState.Paused ? "\uE768" : "\uE769";
 
         UpdateChrome();
@@ -425,9 +448,101 @@ public partial class SubtitleWindow : Window
         IdleHint.Visibility = !_isHovering && _isBackgroundHiddenWhenIdle ? Visibility.Visible : Visibility.Collapsed;
         IdleStatus.Visibility = _isHovering ? Visibility.Collapsed : Visibility.Visible;
 
-        var needsAttention = _status?.State is PipelineState.Reconnecting or PipelineState.Error or PipelineState.Paused;
+        var needsAttention = _status?.State is PipelineState.Reconnecting or PipelineState.Error or PipelineState.Paused or PipelineState.AudioProblem;
         IdleStatusText.Visibility = needsAttention ? Visibility.Visible : Visibility.Collapsed;
         IdleStatusDot.Margin = needsAttention ? new Thickness(0, 0, 6, 0) : new Thickness(0);
+
+        FitToolbar();
+    }
+
+    // --- Narrow window: what doesn't fit moves out of the toolbar ---
+
+    private double ToolbarAvailableWidth =>
+        ActualWidth - AnimatedBorder.Padding.Left - AnimatedBorder.Padding.Right -
+        ControlPanel.Padding.Left - ControlPanel.Padding.Right;
+
+    private static double MeasuredWidth(FrameworkElement element)
+    {
+        element.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return element.DesiredSize.Width;
+    }
+
+    private void FitToolbar()
+    {
+        // The status panel takes the free space, so IdleStatusText is the only other text to bound here.
+        IdleStatusText.MaxWidth = Math.Max(0, ActualWidth - IdleStatusTextReservedWidth);
+
+        if (!_isHovering)
+            return;
+
+        // Collapsed elements measure as zero, so everything is put back before measuring.
+        // None of this reaches the screen, as it all happens before the next layout pass.
+        foreach (var (item, _) in _toolbarSlots)
+            item.Visibility = Visibility.Visible;
+
+        OverflowButton.Visibility = Visibility.Visible;
+        var overflowWidth = MeasuredWidth(OverflowButton);
+        OverflowButton.Visibility = Visibility.Collapsed;
+
+        var slots = _toolbarSlots
+            .Select(s => new ToolbarSlot(MeasuredWidth(s.Item), s.MenuLabel != null))
+            .ToArray();
+
+        _droppedToolbarSlots = ToolbarLayout.CountToDrop(
+            slots,
+            MeasuredWidth(PauseToggleButton) + MeasuredWidth(StatusDot),
+            overflowWidth,
+            ToolbarAvailableWidth);
+
+        var anyInMenu = false;
+        for (var i = 0; i < _droppedToolbarSlots; i++)
+        {
+            _toolbarSlots[i].Item.Visibility = Visibility.Collapsed;
+            anyInMenu |= _toolbarSlots[i].MenuLabel != null;
+        }
+        OverflowButton.Visibility = anyInMenu ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OverflowButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new Controls.ContextMenu
+        {
+            PlacementTarget = OverflowButton,
+            Placement = Primitives.PlacementMode.Bottom,
+        };
+
+        foreach (var (item, label) in _toolbarSlots.Take(_droppedToolbarSlots))
+        {
+            if (label != null)
+                menu.Items.Add(CreateOverflowItem(item, label));
+        }
+
+        _overflowMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    private Controls.MenuItem CreateOverflowItem(FrameworkElement item, string label)
+    {
+        var menuItem = new Controls.MenuItem { Header = label };
+
+        if (item is Primitives.ButtonBase button)
+        {
+            menuItem.Click += (_, _) => button.RaiseEvent(new RoutedEventArgs(Primitives.ButtonBase.ClickEvent));
+        }
+        else
+        {
+            foreach (var context in ContextComboBox.Items.OfType<string>())
+            {
+                var contextItem = new Controls.MenuItem
+                {
+                    Header = context,
+                    IsChecked = Equals(ContextComboBox.SelectedItem, context),
+                };
+                contextItem.Click += (_, _) => ContextComboBox.SelectedItem = context;
+                menuItem.Items.Add(contextItem);
+            }
+        }
+        return menuItem;
     }
 
     public void ShowProvider(string sttName, string llmName, string? contextName = null)
@@ -442,6 +557,7 @@ public partial class SubtitleWindow : Window
         if (!string.IsNullOrWhiteSpace(contextName) && contextName != "General")
             text += $"  [{contextName}]";
         ProviderText.Text = text;
+        FitToolbar();
     }
 
     public void SetContexts(IEnumerable<string> names)
@@ -626,7 +742,7 @@ public partial class SubtitleWindow : Window
     {
         for (; element != null; element = ParentOf(element))
         {
-            if (element is Primitives.ButtonBase or Controls.ComboBox or ComboBoxItem or Primitives.ScrollBar or Primitives.Thumb)
+            if (element is Primitives.ButtonBase or Controls.ComboBox or ComboBoxItem or Controls.MenuItem or Primitives.ScrollBar or Primitives.Thumb)
                 return true;
             if (element is System.Windows.Shapes.Rectangle { Tag: string })
                 return true;
@@ -696,7 +812,11 @@ public partial class SubtitleWindow : Window
 
     private void Window_LocationChanged(object? sender, EventArgs e) => ScheduleGeometrySave();
 
-    private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => ScheduleGeometrySave();
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        FitToolbar();
+        ScheduleGeometrySave();
+    }
 
     private void ScheduleGeometrySave()
     {

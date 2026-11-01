@@ -8,6 +8,45 @@ using Xunit;
 
 namespace RealTimeTrans.Tests;
 
+public class ToolbarLayoutTests
+{
+    private static readonly ToolbarSlot[] Slots =
+    {
+        new(100, false), // provider text
+        new(60, false),  // status
+        new(90, true),   // context list
+        new(30, true),   // a button
+        new(30, true),   // another button
+    };
+
+    private static int Drop(double available) => ToolbarLayout.CountToDrop(Slots, 50, 30, available);
+
+    [Theory]
+    [InlineData(360, 0)] // Everything fits exactly
+    [InlineData(359, 1)] // Provider text goes first, and needs no overflow button
+    [InlineData(260, 1)]
+    [InlineData(200, 2)] // Status goes too, still nothing in a menu
+    [InlineData(199, 3)] // The context list moves to the menu, so the button needs room as well
+    [InlineData(140, 3)]
+    [InlineData(139, 4)]
+    [InlineData(110, 4)]
+    [InlineData(109, 5)]
+    [InlineData(10, 5)]  // Never drops more than there is
+    public void DropsOnlyWhatDoesntFit(double available, int expected) =>
+        Assert.Equal(expected, Drop(available));
+
+    [Fact]
+    public void RemainingEntries_AlwaysFit_DownToTheFixedOnes()
+    {
+        for (double available = 80; available < 400; available++)
+        {
+            var dropped = Drop(available);
+            var used = 50 + Slots.Skip(dropped).Sum(s => s.Width) + (Slots.Take(dropped).Any(s => s.MovesToMenu) ? 30 : 0);
+            Assert.True(used <= available, $"{used} > {available}");
+        }
+    }
+}
+
 public class ResizeGeometryTests
 {
     private static readonly PixelRect Start = new(100, 200, 800, 300);
