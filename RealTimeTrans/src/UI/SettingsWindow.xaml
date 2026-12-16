@@ -551,23 +551,39 @@
                 <ScrollViewer Style="{StaticResource PageScroller}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource PageTitle}" Text="语音识别"/>
-                        <TextBlock Style="{StaticResource PageHint}" Text="把电脑正在播放的声音转成文字。Deepgram 和 Vosk 能边说边出字，另外两种每 5 秒出一段。"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="把电脑正在播放的声音转成文字。本地免费推荐 SenseVoice（自带停顿断句），云端刷学生券推荐百炼流式。"/>
 
-                        <Border Style="{StaticResource SegmentHost}" Margin="0,0,0,12">
-                            <UniformGrid Rows="1">
-                                <RadioButton x:Name="RadioCloud" Content="云端 API" IsChecked="True"
+                        <Border Style="{StaticResource SegmentHost}" Margin="0,0,0,10">
+                            <UniformGrid Columns="3">
+                                <RadioButton x:Name="RadioSenseVoice" Content="本地 SenseVoice ★"
+                                             Style="{StaticResource Segment}"
+                                             GroupName="SttProvider" Checked="SttProviderChanged"/>
+                                <RadioButton x:Name="RadioDashScope" Content="百炼流式 ★"
                                              Style="{StaticResource Segment}"
                                              GroupName="SttProvider" Checked="SttProviderChanged"/>
                                 <RadioButton x:Name="RadioLocal" Content="本地 Whisper"
                                              Style="{StaticResource Segment}"
                                              GroupName="SttProvider" Checked="SttProviderChanged"/>
-                                <RadioButton x:Name="RadioDeepgram" Content="Deepgram"
+                                <RadioButton x:Name="RadioCloud" Content="云端 Whisper" IsChecked="True"
+                                             Style="{StaticResource Segment}"
+                                             GroupName="SttProvider" Checked="SttProviderChanged"/>
+                                <RadioButton x:Name="RadioDeepgram" Content="Deepgram 流式"
                                              Style="{StaticResource Segment}"
                                              GroupName="SttProvider" Checked="SttProviderChanged"/>
                                 <RadioButton x:Name="RadioVosk" Content="本地 Vosk"
                                              Style="{StaticResource Segment}"
                                              GroupName="SttProvider" Checked="SttProviderChanged"/>
                             </UniformGrid>
+                        </Border>
+
+                        <!-- Provider pros/cons & recommendation card -->
+                        <Border Background="{StaticResource AccentSoftBrush}"
+                                BorderBrush="#C7D2FE" BorderThickness="1"
+                                CornerRadius="8" Padding="12,10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtSttGuideTitle" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,4"/>
+                                <TextBlock x:Name="TxtSttGuideBody" FontSize="12" Foreground="#374151" TextWrapping="Wrap"/>
+                            </StackPanel>
                         </Border>
 
                         <CheckBox x:Name="ChkIgnoreSystemVolume" Margin="2,0,0,4"
@@ -577,8 +593,55 @@
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
+                                <!-- SenseVoice + Silero VAD fields -->
+                                <StackPanel x:Name="SenseVoicePanel" Visibility="Collapsed">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="SenseVoice 模型规格"/>
+                                    <ComboBox x:Name="CmbSenseVoiceModel" Margin="0,0,0,6"
+                                              SelectionChanged="SenseVoiceModelSelectionChanged"/>
+                                    <TextBlock x:Name="TxtSenseVoiceModelDesc" Style="{StaticResource FootNote}" Margin="0,0,0,10"/>
+
+                                    <Border Style="{StaticResource StatusPanel}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="TxtSenseVoiceStatus" Text="检查中..."
+                                                       FontSize="12" Margin="0,0,0,6"/>
+                                            <ProgressBar x:Name="SenseVoiceProgressBar" Height="6"
+                                                         Foreground="{StaticResource AccentBrush}"
+                                                         Visibility="Collapsed" Margin="0,0,0,8"/>
+                                            <Button x:Name="BtnDownloadSenseVoice" Content="一键下载模型 + VAD"
+                                                    HorizontalAlignment="Left"
+                                                    Click="DownloadSenseVoiceClick"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <TextBlock x:Name="TxtSenseVoicePath" Style="{StaticResource FootNote}"/>
+                                </StackPanel>
+
+                                <!-- Alibaba Cloud Bailian (DashScope) streaming fields -->
+                                <StackPanel x:Name="DashScopePanel" Visibility="Collapsed">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="阿里云百炼 API Key"/>
+                                    <PasswordBox x:Name="TxtDashScopeApiKey" Margin="0,0,0,10"/>
+
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="流式识别模型"/>
+                                    <ComboBox x:Name="CmbDashScopeModel" Margin="0,0,0,6"
+                                              SelectionChanged="DashScopeModelSelectionChanged">
+                                        <ComboBoxItem Content="paraformer-realtime-v2（约 0.86 元/小时 · 性价比推荐）" Tag="paraformer-realtime-v2"/>
+                                        <ComboBoxItem Content="fun-asr-realtime（约 1.19 元/小时 · 新一代高精度，新人常送10小时）" Tag="fun-asr-realtime"/>
+                                    </ComboBox>
+                                    <TextBlock x:Name="TxtDashScopeModelDesc" Style="{StaticResource FootNote}" Margin="0,0,0,10"/>
+
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="WebSocket 服务地址（华北2北京默认无需修改）"/>
+                                    <TextBox x:Name="TxtDashScopeEndpoint" Margin="0,0,0,6"/>
+                                    <TextBlock Style="{StaticResource FootNote}"
+                                               Text="提示：使用百炼高校学生代金券时，建议先实测 2 分钟并到阿里云“费用中心 → 账单详情”确认走代金券抵扣。"/>
+                                </StackPanel>
+
                                 <!-- Cloud fields -->
                                 <StackPanel x:Name="CloudPanel">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <TextBlock Text="快捷填入：" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12"/>
+                                        <Button Content="Groq Whisper Turbo（极速 ~0.29元/时）" Padding="10,4" FontSize="12"
+                                                Click="ApplyGroqSttPresetClick"/>
+                                    </StackPanel>
                                     <TextBlock Style="{StaticResource FieldLabel}" Text="Base URL"/>
                                     <TextBox x:Name="TxtCloudBaseUrl" Margin="0,0,0,10"/>
 
@@ -592,8 +655,9 @@
                                 <!-- Local fields -->
                                 <StackPanel x:Name="LocalPanel" Visibility="Collapsed">
                                     <TextBlock Style="{StaticResource FieldLabel}" Text="Whisper 模型"/>
-                                    <ComboBox x:Name="CmbLocalModel" Margin="0,0,0,10"
+                                    <ComboBox x:Name="CmbLocalModel" Margin="0,0,0,6"
                                               SelectionChanged="LocalModelSelectionChanged"/>
+                                    <TextBlock x:Name="TxtWhisperModelDesc" Style="{StaticResource FootNote}" Margin="0,0,0,10"/>
 
                                     <Border x:Name="ModelStatusBorder" Style="{StaticResource StatusPanel}">
                                         <StackPanel>
@@ -661,7 +725,27 @@
                 <ScrollViewer Style="{StaticResource PageScroller}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource PageTitle}" Text="翻译模型"/>
-                        <TextBlock Style="{StaticResource PageHint}" Text="使用兼容 OpenAI Chat Completions 的接口。可以保存多套配置，下拉切换。"/>
+                        <TextBlock Style="{StaticResource PageHint}" Text="支持阿里云百炼 Qwen-MT 专职翻译模型（自动适配 translation_options）以及 OpenAI 兼容接口（DeepSeek 已自动关闭思考模式省费）。"/>
+
+                        <Border Background="{StaticResource AccentSoftBrush}"
+                                BorderBrush="#C7D2FE" BorderThickness="1"
+                                CornerRadius="8" Padding="12,10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="快捷新增推荐模板（点击自动填入地址和模型，只需填 API Key）" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+                                <WrapPanel>
+                                    <Button Content="百炼 qwen-mt-flash ★推荐" Padding="10,4" FontSize="12" Margin="0,0,6,6"
+                                            Tag="qwen-mt-flash" Click="ApplyTranslatorPresetClick"/>
+                                    <Button Content="百炼 qwen-mt-lite 极速省钱" Padding="10,4" FontSize="12" Margin="0,0,6,6"
+                                            Tag="qwen-mt-lite" Click="ApplyTranslatorPresetClick"/>
+                                    <Button Content="百炼 qwen-mt-plus 高精度" Padding="10,4" FontSize="12" Margin="0,0,6,6"
+                                            Tag="qwen-mt-plus" Click="ApplyTranslatorPresetClick"/>
+                                    <Button Content="DeepSeek flash（已关思考）" Padding="10,4" FontSize="12" Margin="0,0,6,6"
+                                            Tag="deepseek-flash" Click="ApplyTranslatorPresetClick"/>
+                                </WrapPanel>
+                                <TextBlock FontSize="11.5" Foreground="#374151" TextWrapping="Wrap" Margin="0,4,0,0"
+                                           Text="• qwen-mt-flash（推荐）：约 0.08 元/小时，速度与译文自然度最均衡，100元百炼学生券够用 1000+ 小时。&#x0a;• qwen-mt-lite：约 0.06 元/小时，延迟最低，适合弹幕/直播快语速。&#x0a;• qwen-mt-plus：约 0.25 元/小时，专业术语和长难句质量最高，适合学术课程。&#x0a;• deepseek-flash：已自动关闭后台思考模式（之前默认开思考会多花 3~5 倍钱），关后约 0.10~0.20 元/小时。"/>
+                            </StackPanel>
+                        </Border>
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>

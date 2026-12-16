@@ -35,22 +35,7 @@ public class LlmTranslatorService : ITranslatorService
         if (string.IsNullOrWhiteSpace(text))
             return string.Empty;
 
-        var systemPrompt = $"Translate from {sourceLang} to {targetLang}. ";
-        if (!string.IsNullOrWhiteSpace(contextSnippet))
-            systemPrompt += contextSnippet + " ";
-        systemPrompt += "Output ONLY the translation, no explanations. Keep proper nouns, numbers, and technical terms as-is.";
-
-        var request = new
-        {
-            model = _model,
-            messages = new object[]
-            {
-                new { role = "system", content = systemPrompt },
-                new { role = "user", content = text }
-            },
-            temperature = 0.3,
-            stream = true
-        };
+        var request = BuildRequestBody(text, sourceLang, targetLang, contextSnippet);
 
         using var httpReq = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/v1/chat/completions");
         httpReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
@@ -113,6 +98,103 @@ public class LlmTranslatorService : ITranslatorService
         }
 
         return sb.ToString();
+    }
+
+    internal Dictionary<string, object> BuildRequestBody(string text, string sourceLang, string targetLang, string? contextSnippet)
+    {
+        // Alibaba Cloud Bailian Qwen-MT models require a single user message and top-level translation_options.
+        if (IsQwenMtModel(_model))
+        {
+            var options = new Dictionary<string, object>
+            {
+                ["source_lang"] = NormalizeMtLanguage(sourceLang, allowAuto: true),
+                ["target_lang"] = NormalizeMtLanguage(targetLang, allowAuto: false),
+            };
+            if (!string.IsNullOrWhiteSpace(contextSnippet))
+                options["domains"] = contextSnippet.Trim();
+
+            return new Dictionary<string, object>
+            {
+                ["model"] = _model,
+                ["messages"] = new object[]
+                {
+                    new { role = "user", content = text }
+                },
+                ["translation_options"] = options,
+                ["stream"] = true
+            };
+        }
+
+        var systemPrompt = $"Translate from {sourceLang} to {targetLang}. ";
+        if (!string.IsNullOrWhiteSpace(contextSnippet))
+            systemPrompt += contextSnippet + " ";
+        systemPrompt += "Output ONLY the translation, no explanations. Keep proper nouns, numbers, and technical terms as-is.";
+
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = _model,
+            ["messages"] = new object[]
+            {
+                new { role = "system", content = systemPrompt },
+                new { role = "user", content = text }
+            },
+            ["temperature"] = 0.3,
+            ["stream"] = true
+        };
+
+        // DeepSeek V4 / deepseek-flash enables high-effort thinking by default, which burns output tokens
+        // silently because subtitles only display delta.content. Disable thinking for real-time translation.
+        if (ShouldDisableDeepSeekThinking(_baseUrl, _model))
+        {
+            body["thinking"] = new { type = "disabled" };
+        }
+
+        return body;
+    }
+
+    internal static bool IsQwenMtModel(string model) =>
+        model.Trim().StartsWith("qwen-mt", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ShouldDisableDeepSeekThinking(string baseUrl, string model)
+    {
+        var trimmedModel = model.Trim();
+        if (trimmedModel.Contains("reasoner", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return baseUrl.Contains("deepseek.com", StringComparison.OrdinalIgnoreCase)
+            || trimmedModel.StartsWith("deepseek-", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string NormalizeMtLanguage(string lang, bool allowAuto)
+    {
+        if (string.IsNullOrWhiteSpace(lang))
+            return allowAuto ? "auto" : "Chinese";
+
+        var s = lang.Trim();
+        if (s.Contains("Auto", StringComparison.OrdinalIgnoreCase) ||
+            s.Contains("混合", StringComparison.OrdinalIgnoreCase) ||
+            s.Equals("multi", StringComparison.OrdinalIgnoreCase) ||
+            s.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            return allowAuto ? "auto" : "Chinese";
+
+        if (s.Contains("Chinese", StringComparison.OrdinalIgnoreCase) || s.Contains("中文") || s.Equals("zh", StringComparison.OrdinalIgnoreCase))
+            return "Chinese";
+        if (s.Contains("English", StringComparison.OrdinalIgnoreCase) || s.Equals("en", StringComparison.OrdinalIgnoreCase))
+            return "English";
+        if (s.Contains("Japanese", StringComparison.OrdinalIgnoreCase) || s.Contains("日本語") || s.Equals("ja", StringComparison.OrdinalIgnoreCase))
+            return "Japanese";
+        if (s.Contains("Korean", StringComparison.OrdinalIgnoreCase) || s.Contains("한국어") || s.Equals("ko", StringComparison.OrdinalIgnoreCase))
+            return "Korean";
+        if (s.Contains("French", StringComparison.OrdinalIgnoreCase) || s.Contains("Français") || s.Equals("fr", StringComparison.OrdinalIgnoreCase))
+            return "French";
+        if (s.Contains("German", StringComparison.OrdinalIgnoreCase) || s.Contains("Deutsch") || s.Equals("de", StringComparison.OrdinalIgnoreCase))
+            return "German";
+        if (s.Contains("Russian", StringComparison.OrdinalIgnoreCase) || s.Contains("Русский") || s.Equals("ru", StringComparison.OrdinalIgnoreCase))
+            return "Russian";
+        if (s.Contains("Arabic", StringComparison.OrdinalIgnoreCase) || s.Contains("العربية") || s.Equals("ar", StringComparison.OrdinalIgnoreCase))
+            return "Arabic";
+
+        return s;
     }
 
     public async Task<bool> TestConnectionAsync(CancellationToken ct)

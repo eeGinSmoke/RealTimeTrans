@@ -32,6 +32,7 @@ public class LocalWhisperService : ISttService, IDisposable
         ["base"] = 142_000_000,
         ["small"] = 466_000_000,
         ["medium"] = 1_500_000_000,
+        ["large-v3-turbo-q5_0"] = 574_000_000,
         ["large-v3"] = 3_100_000_000,
     };
 
@@ -128,37 +129,62 @@ public class LocalWhisperService : ISttService, IDisposable
     {
         var modelDir = ModelsDir;
         var modelPath = Path.Combine(modelDir, $"ggml-{modelName}.bin");
-        var url = $"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{modelName}.bin";
+        var urls = new[]
+        {
+            $"https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-{modelName}.bin",
+            $"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{modelName}.bin",
+        };
         var tempPath = modelPath + ".downloading";
 
         Directory.CreateDirectory(modelDir);
 
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
+        Exception? lastError = null;
 
-        var totalBytes = response.Content.Headers.ContentLength ?? 0;
-
-        await using var fileStream = File.Create(tempPath);
-        await using var httpStream = await response.Content.ReadAsStreamAsync(ct);
-
-        var buffer = new byte[81920];
-        long downloaded = 0;
-        int bytesRead;
-
-        while ((bytesRead = await httpStream.ReadAsync(buffer, ct)) > 0)
+        foreach (var url in urls)
         {
-            await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
-            downloaded += bytesRead;
+            try
+            {
+                using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+                response.EnsureSuccessStatusCode();
 
-            if (totalBytes > 0)
-                progress?.Report((double)downloaded / totalBytes);
+                var totalBytes = response.Content.Headers.ContentLength ?? 0;
+
+                await using (var fileStream = File.Create(tempPath))
+                await using (var httpStream = await response.Content.ReadAsStreamAsync(ct))
+                {
+                    var buffer = new byte[81920];
+                    long downloaded = 0;
+                    int bytesRead;
+
+                    while ((bytesRead = await httpStream.ReadAsync(buffer, ct)) > 0)
+                    {
+                        await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
+                        downloaded += bytesRead;
+
+                        if (totalBytes > 0)
+                            progress?.Report((double)downloaded / totalBytes);
+                    }
+
+                    await fileStream.FlushAsync(ct);
+                }
+
+                File.Move(tempPath, modelPath, overwrite: true);
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                throw;
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                lastError = ex;
+            }
         }
 
-        await fileStream.FlushAsync(ct);
-        fileStream.Close();
-
-        File.Move(tempPath, modelPath, overwrite: true);
+        throw new IOException($"无法下载 ggml-{modelName}.bin: {lastError?.Message}", lastError);
     }
 
     private async Task DownloadModelAsync()

@@ -21,6 +21,7 @@
     <Compile Include="..\..\src\STT\ISttService.cs" Link="Linked\STT\ISttService.cs" />
     <Compile Include="..\..\src\STT\IStreamingSttService.cs" Link="Linked\STT\IStreamingSttService.cs" />
     <Compile Include="..\..\src\STT\DeepgramStreamingService.cs" Link="Linked\STT\DeepgramStreamingService.cs" />
+    <Compile Include="..\..\src\STT\DashScopeStreamingService.cs" Link="Linked\STT\DashScopeStreamingService.cs" />
   </ItemGroup>
 
   <ItemGroup>

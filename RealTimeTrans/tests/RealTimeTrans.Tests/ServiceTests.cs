@@ -56,6 +56,49 @@ public class LlmTranslatorTests
             service.TranslateAsync("hi", "en", "zh", null, CancellationToken.None));
         Assert.Contains("401", ex.Message);
     }
+
+    [Fact]
+    public void QwenMtModel_BuildsTranslationOptionsWithoutSystemMessage()
+    {
+        var service = new LlmTranslatorService("https://dashscope.aliyuncs.com/compatible-mode/v1", "key", "qwen-mt-flash");
+        var body = service.BuildRequestBody("Hello world", "English", "中文 (Chinese)", "Technical terms");
+        var json = System.Text.Json.JsonSerializer.Serialize(body);
+
+        Assert.Contains("\"translation_options\"", json);
+        Assert.Contains("\"source_lang\":\"English\"", json);
+        Assert.Contains("\"target_lang\":\"Chinese\"", json);
+        Assert.Contains("\"domains\":\"Technical terms\"", json);
+        Assert.DoesNotContain("\"role\":\"system\"", json);
+    }
+
+    [Fact]
+    public void DeepSeekFlash_DisablesThinkingByDefault()
+    {
+        var service = new LlmTranslatorService("https://api.deepseek.com", "key", "deepseek-flash");
+        var body = service.BuildRequestBody("Hello", "English", "Chinese", null);
+        var json = System.Text.Json.JsonSerializer.Serialize(body);
+
+        Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", json);
+    }
+
+    [Fact]
+    public void DashScope_BuildsRunTaskAndParsesResult()
+    {
+        var runTask = DashScopeStreamingService.BuildRunTaskJson("task123", "paraformer-realtime-v2", "multi");
+        Assert.Contains("\"action\":\"run-task\"", runTask);
+        Assert.Contains("\"model\":\"paraformer-realtime-v2\"", runTask);
+        Assert.Contains("\"language_hints\":[\"zh\",\"en\"]", runTask);
+
+        var (ev, _) = DashScopeStreamingService.ParseControlEvent("{\"header\":{\"event\":\"task-started\"}}");
+        Assert.Equal("task-started", ev);
+
+        var finalJson = "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":{\"text\":\"你好世界\",\"sentence_end\":true,\"heartbeat\":false}}}}";
+        var res = DashScopeStreamingService.ParseTranscriptResult(finalJson);
+        Assert.Equal(new SttResult("你好世界", true), res);
+
+        var hbJson = "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":{\"text\":\"\",\"sentence_end\":false,\"heartbeat\":true}}}}";
+        Assert.Null(DashScopeStreamingService.ParseTranscriptResult(hbJson));
+    }
 }
 
 /// <summary>Exercises the real WebSocket code against a local server that behaves like Deepgram.</summary>

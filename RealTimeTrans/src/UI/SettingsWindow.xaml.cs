@@ -51,22 +51,16 @@ public partial class SettingsWindow : Window
 
     private static readonly HashSet<string> VoskSupportedLangs = new() { "en", "zh" };
 
-    // Whisper model options per language: (Display label, model name, size in bytes)
-    // en uses "base" as small (better for English), others use "small" (better multilingual)
-    private static (string Display, string Model, long Size)[] GetWhisperModelsForLang(string langCode)
+    // Whisper model options: (Display label, model name, size in bytes, description)
+    private static (string Display, string Model, long Size, string Desc)[] GetWhisperModelsForLang(string langCode)
     {
-        return langCode switch
+        return new[]
         {
-            "en" => new[]
-            {
-                ("Small — base (~142MB)", "base", 142_000_000L),
-                ("Large — medium (~1.5GB)", "medium", 1_500_000_000L),
-            },
-            _ => new[]
-            {
-                ("Small — small (~466MB)", "small", 466_000_000L),
-                ("Large — medium (~1.5GB)", "medium", 1_500_000_000L),
-            },
+            ("tiny (~75MB · 最快但精度低)", "tiny", 75_000_000L, "速度极快，但仅适合非常清晰的慢速英语，日常视频错词多。"),
+            ("base (~142MB · 轻量)", "base", 142_000_000L, "CPU 约 1.3~1.6 秒/段，英语一般、多语种偏弱，易受口音和连读影响。"),
+            ("small (~466MB · 均衡)", "small", 466_000_000L, "多语种精度明显好于 base，但纯 CPU 推理约 3~5 秒/段，实时性较吃力。"),
+            ("large-v3-turbo-q5_0 (~574MB · 推荐量化)", "large-v3-turbo-q5_0", 574_000_000L, "Whisper 家族性价比最高：大参数 Turbo 5-bit 量化版，精度接近 large-v3，速度比 medium 更快。"),
+            ("medium (~1.5GB · 较慢)", "medium", 1_500_000_000L, "精度高但纯 CPU 耗时往往超过 5 秒，容易积压延迟，仅推荐离线或高配 CPU。"),
         };
     }
 
@@ -100,6 +94,10 @@ public partial class SettingsWindow : Window
         foreach (var (display, code) in TargetLanguages)
             CmbTargetLang.Items.Add(new ComboBoxItem { Content = display, Tag = code });
 
+        // Populate SenseVoice models
+        foreach (var spec in SenseVoiceStreamingService.AvailableModels)
+            CmbSenseVoiceModel.Items.Add(new ComboBoxItem { Content = spec.DisplayName, Tag = spec.Key });
+
         try
         {
             PopulateFields(Result);
@@ -122,6 +120,9 @@ public partial class SettingsWindow : Window
         {
             UpdateModelStatus();
             UpdateVoskModelStatus();
+            UpdateSenseVoiceStatus();
+            UpdateDashScopeModelDesc();
+            UpdateSttGuide();
         }
         catch (Exception ex)
         {
@@ -137,10 +138,44 @@ public partial class SettingsWindow : Window
         _translatedColorPicker.Changed += UpdatePreview;
         _originalColorPicker.Changed += UpdatePreview;
 
+        RadioSenseVoice.IsChecked = config.SttProvider == SttProviderType.StreamingSenseVoice;
+        RadioDashScope.IsChecked = config.SttProvider == SttProviderType.StreamingDashScope;
         RadioCloud.IsChecked = config.SttProvider == SttProviderType.Cloud;
         RadioLocal.IsChecked = config.SttProvider == SttProviderType.Local;
         RadioDeepgram.IsChecked = config.SttProvider == SttProviderType.StreamingDeepgram;
         RadioVosk.IsChecked = config.SttProvider == SttProviderType.StreamingVosk;
+
+        // SenseVoice model selection
+        var svKey = string.IsNullOrWhiteSpace(config.SenseVoiceModel) ? "int8" : config.SenseVoiceModel;
+        for (int i = 0; i < CmbSenseVoiceModel.Items.Count; i++)
+        {
+            if (CmbSenseVoiceModel.Items[i] is ComboBoxItem item && item.Tag is string tag &&
+                string.Equals(tag, svKey, StringComparison.OrdinalIgnoreCase))
+            {
+                CmbSenseVoiceModel.SelectedIndex = i;
+                break;
+            }
+        }
+        if (CmbSenseVoiceModel.SelectedIndex < 0 && CmbSenseVoiceModel.Items.Count > 0)
+            CmbSenseVoiceModel.SelectedIndex = 0;
+
+        // DashScope fields
+        TxtDashScopeApiKey.Password = config.DashScopeApiKey;
+        TxtDashScopeEndpoint.Text = string.IsNullOrWhiteSpace(config.DashScopeEndpoint)
+            ? DashScopeStreamingService.DefaultEndpoint
+            : config.DashScopeEndpoint;
+        var dsModel = string.IsNullOrWhiteSpace(config.DashScopeModel) ? "paraformer-realtime-v2" : config.DashScopeModel;
+        for (int i = 0; i < CmbDashScopeModel.Items.Count; i++)
+        {
+            if (CmbDashScopeModel.Items[i] is ComboBoxItem item && item.Tag is string tag &&
+                string.Equals(tag, dsModel, StringComparison.OrdinalIgnoreCase))
+            {
+                CmbDashScopeModel.SelectedIndex = i;
+                break;
+            }
+        }
+        if (CmbDashScopeModel.SelectedIndex < 0 && CmbDashScopeModel.Items.Count > 0)
+            CmbDashScopeModel.SelectedIndex = 0;
 
         TxtCloudBaseUrl.Text = config.CloudSttBaseUrl;
         TxtCloudApiKey.Password = config.CloudSttApiKey;
@@ -250,6 +285,20 @@ public partial class SettingsWindow : Window
         UpdatePreview();
     }
 
+    private string GetSelectedSenseVoiceModel()
+    {
+        if (CmbSenseVoiceModel.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            return tag;
+        return "int8";
+    }
+
+    private string GetSelectedDashScopeModel()
+    {
+        if (CmbDashScopeModel.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            return tag;
+        return "paraformer-realtime-v2";
+    }
+
     private string GetSelectedModelName()
     {
         if (CmbLocalModel.SelectedItem is ComboBoxItem item && item.Tag is string tag)
@@ -317,6 +366,224 @@ public partial class SettingsWindow : Window
 
         TxtLocalModelPath.Text = $"保存路径: {LocalWhisperService.ModelsDir}";
         ModelProgressBar.Visibility = Visibility.Collapsed;
+
+        if (TxtWhisperModelDesc != null)
+        {
+            var models = GetWhisperModelsForLang(GetSelectedSourceLangCode());
+            var match = models.FirstOrDefault(m => m.Model == modelName);
+            TxtWhisperModelDesc.Text = match.Desc ?? string.Empty;
+        }
+    }
+
+    private void UpdateSenseVoiceStatus()
+    {
+        if (TxtSenseVoiceStatus == null) return;
+
+        var variant = GetSelectedSenseVoiceModel();
+        var spec = SenseVoiceStreamingService.GetModelSpec(variant);
+        if (TxtSenseVoiceModelDesc != null)
+            TxtSenseVoiceModelDesc.Text = spec.Summary;
+
+        var downloaded = SenseVoiceStreamingService.IsModelDownloaded(variant);
+        if (downloaded)
+        {
+            var actualSize = SenseVoiceStreamingService.GetModelActualSize(variant);
+            TxtSenseVoiceStatus.Text = $"模型与 Silero VAD 已就绪 ({actualSize / 1024 / 1024} MB)";
+            TxtSenseVoiceStatus.Foreground = System.Windows.Media.Brushes.Green;
+            BtnDownloadSenseVoice.Content = "重新下载";
+        }
+        else
+        {
+            TxtSenseVoiceStatus.Text = $"未下载完整 (需下载模型 + Silero VAD，约 {spec.ExpectedBytes / 1024 / 1024} MB)";
+            TxtSenseVoiceStatus.Foreground = System.Windows.Media.Brushes.Orange;
+            BtnDownloadSenseVoice.Content = "一键下载模型 + VAD";
+        }
+
+        TxtSenseVoicePath.Text = $"保存路径: {SenseVoiceStreamingService.ModelsDir}（优先走 hf-mirror 国内镜像）";
+        SenseVoiceProgressBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateDashScopeModelDesc()
+    {
+        if (TxtDashScopeModelDesc == null) return;
+        var model = GetSelectedDashScopeModel();
+        TxtDashScopeModelDesc.Text = model switch
+        {
+            "fun-asr-realtime" => "新一代流式大模型 ASR（约 1.19 元/小时），复杂口音与专有名词更稳，华北2新开通通常送 10 小时免费额度。",
+            _ => "经典高性价比流式 ASR（约 0.86 元/小时），支持中/英/日/韩及中英混说，自带标点与自然断句，100元学生券可用 100+ 小时。",
+        };
+    }
+
+    private void UpdateSttGuide()
+    {
+        if (TxtSttGuideTitle == null || TxtSttGuideBody == null) return;
+
+        if (RadioSenseVoice.IsChecked == true)
+        {
+            TxtSttGuideTitle.Text = "★ 强烈推荐（免费本地首选）：SenseVoice + Silero VAD";
+            TxtSttGuideBody.Text =
+                "• 费用：0 元（完全本地免费）  |  速度：极快（CPU 100~300ms）  |  断句：Silero VAD 按自然停顿断句，不腰斩句子。\n" +
+                "• 优势：中/英/日/韩/粤语及中英混说精度远高于 Whisper base/small，自带标点，搭配百炼 qwen-mt 翻译 100 元可用 1000+ 小时。\n" +
+                "• 局限：暂不支持法/德/俄/阿语（这些语种请选 Whisper 或云端）。";
+        }
+        else if (RadioDashScope.IsChecked == true)
+        {
+            TxtSttGuideTitle.Text = "★ 推荐（云端流式全栈）：阿里云百炼 WebSocket 流式识别";
+            TxtSttGuideBody.Text =
+                "• 费用：约 0.86 ~ 1.19 元/小时（可抵扣百炼学生代金券）  |  速度：真流式边说边出字，国内直连低延迟。\n" +
+                "• 优势：不占本机 CPU/内存，自动标点与断句，中英混说极稳；搭配百炼 qwen-mt-flash 就是最丝滑的纯百炼全栈方案。\n" +
+                "• 局限：需联网且按音频时长计费，长时间挂机刷剧比本地 SenseVoice 费券。";
+        }
+        else if (RadioLocal.IsChecked == true)
+        {
+            TxtSttGuideTitle.Text = "本地 Whisper（多语种全能，但 CPU 偏慢）";
+            TxtSttGuideBody.Text =
+                "• 费用：0 元  |  速度：CPU 较慢（base ~1.5s，small/medium 3~6s+），且每 5 秒固定切段。\n" +
+                "• 优势：覆盖 90+ 语种（含法/德/俄/阿语）；新增 large-v3-turbo-q5_0 量化版精度很高。\n" +
+                "• 建议：看中/英/日/韩优先换用左侧「本地 SenseVoice」，速度和准确度体验都会好很多。";
+        }
+        else if (RadioCloud.IsChecked == true)
+        {
+            TxtSttGuideTitle.Text = "云端 Whisper API（可接 Groq 极速大参数模型）";
+            TxtSttGuideBody.Text =
+                "• 费用：接 Groq whisper-large-v3-turbo 仅约 0.29 元/小时（注意 Groq 单次最低按 10 秒计费）。\n" +
+                "• 优势：满血大参数 Whisper 精度 + 云端硬件 200~400ms 极速推理，不吃本机性能。\n" +
+                "• 局限：海外接口需稳定网络环境，且为按段上传（非逐字流式）。";
+        }
+        else if (RadioDeepgram.IsChecked == true)
+        {
+            TxtSttGuideTitle.Text = "Deepgram 流式（海外老牌低延迟流式识别）";
+            TxtSttGuideBody.Text =
+                "• 费用：约 1.8 ~ 3.0 元/小时（新号通常有免费额度）  |  速度：真流式极低延迟。\n" +
+                "• 优势：英语及中英混合（nova-3）体验非常顺滑。\n" +
+                "• 局限：海外服务需代理，国内有百炼学生券时性价比不如「百炼流式」。";
+        }
+        else if (RadioVosk.IsChecked == true)
+        {
+            TxtSttGuideTitle.Text = "本地 Vosk（轻量流式，仅中/英单语）";
+            TxtSttGuideBody.Text =
+                "• 费用：0 元  |  速度：极低内存和 CPU 占用，边说边出字。\n" +
+                "• 局限：仅支持中文或英文单语（不支持混说），老一代模型识别精度明显低于 SenseVoice 和 Whisper。";
+        }
+    }
+
+    private void SenseVoiceModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TxtSenseVoiceStatus != null)
+            UpdateSenseVoiceStatus();
+    }
+
+    private void DashScopeModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateDashScopeModelDesc();
+    }
+
+    private async void DownloadSenseVoiceClick(object sender, RoutedEventArgs e)
+    {
+        var variant = GetSelectedSenseVoiceModel();
+        var spec = SenseVoiceStreamingService.GetModelSpec(variant);
+
+        BtnDownloadSenseVoice.IsEnabled = false;
+        BtnDownloadSenseVoice.Content = "下载中...";
+        SenseVoiceProgressBar.Visibility = Visibility.Visible;
+        SenseVoiceProgressBar.Value = 0;
+        TxtSenseVoiceStatus.Text = $"正在下载 {spec.ModelFileName} + silero_vad.onnx ...";
+        TxtSenseVoiceStatus.Foreground = System.Windows.Media.Brushes.Orange;
+
+        _downloadCts?.Cancel();
+        _downloadCts = new CancellationTokenSource();
+
+        var progress = new Progress<double>(p =>
+        {
+            SenseVoiceProgressBar.Value = p * 100;
+            TxtSenseVoiceStatus.Text = $"正在下载模型与 VAD... {p:P0}";
+        });
+
+        try
+        {
+            await SenseVoiceStreamingService.DownloadModelAsync(variant, progress, _downloadCts.Token);
+            TxtSenseVoiceStatus.Text = "下载完成！已可直接使用";
+            TxtSenseVoiceStatus.Foreground = System.Windows.Media.Brushes.Green;
+            BtnDownloadSenseVoice.Content = "重新下载";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtSenseVoiceStatus.Text = "下载已取消";
+            TxtSenseVoiceStatus.Foreground = System.Windows.Media.Brushes.Gray;
+            BtnDownloadSenseVoice.Content = "一键下载模型 + VAD";
+        }
+        catch (Exception ex)
+        {
+            TxtSenseVoiceStatus.Text = $"下载失败: {ex.Message}";
+            TxtSenseVoiceStatus.Foreground = System.Windows.Media.Brushes.Red;
+            BtnDownloadSenseVoice.Content = "重试下载";
+        }
+        finally
+        {
+            BtnDownloadSenseVoice.IsEnabled = true;
+            SenseVoiceProgressBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ApplyGroqSttPresetClick(object sender, RoutedEventArgs e)
+    {
+        TxtCloudBaseUrl.Text = "https://api.groq.com/openai/v1";
+        TxtCloudModel.Text = "whisper-large-v3-turbo";
+        TxtStatus.Text = "已填入 Groq Whisper Turbo 配置，请补充 Groq API Key。";
+    }
+
+    private void ApplyTranslatorPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button btn || btn.Tag is not string preset)
+            return;
+
+        var (name, baseUrl, model) = preset switch
+        {
+            "qwen-mt-flash" => ("百炼 qwen-mt-flash", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-mt-flash"),
+            "qwen-mt-lite" => ("百炼 qwen-mt-lite", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-mt-lite"),
+            "qwen-mt-plus" => ("百炼 qwen-mt-plus", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-mt-plus"),
+            "deepseek-flash" => ("DeepSeek flash", "https://api.deepseek.com", "deepseek-flash"),
+            _ => ("LLM", "", "")
+        };
+
+        if (CmbTranslatorLlm.SelectedIndex >= 0)
+            SyncFormToLlmConfig();
+
+        // Reuse existing config with same name if present; otherwise create a new one and inherit DashScope key if available
+        var existingIdx = _llmConfigs.FindIndex(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existingIdx >= 0)
+        {
+            _llmConfigs[existingIdx].BaseUrl = baseUrl;
+            _llmConfigs[existingIdx].Model = model;
+            _suppressLlmSelectionChanged = true;
+            CmbTranslatorLlm.SelectedIndex = existingIdx;
+            _suppressLlmSelectionChanged = false;
+            LoadLlmConfigToForm(_llmConfigs[existingIdx]);
+        }
+        else
+        {
+            var inheritedKey = preset.StartsWith("qwen-mt", StringComparison.OrdinalIgnoreCase)
+                ? TxtDashScopeApiKey.Password.Trim()
+                : string.Empty;
+
+            var cfg = new TranslatorLlmConfig
+            {
+                Name = name,
+                BaseUrl = baseUrl,
+                ApiKey = inheritedKey,
+                Model = model
+            };
+            _llmConfigs.Add(cfg);
+            CmbTranslatorLlm.Items.Add(cfg.Name);
+            _suppressLlmSelectionChanged = true;
+            CmbTranslatorLlm.SelectedIndex = _llmConfigs.Count - 1;
+            _suppressLlmSelectionChanged = false;
+            LoadLlmConfigToForm(cfg);
+        }
+
+        TxtStatus.Text = string.IsNullOrWhiteSpace(TxtTranslatorApiKey.Password)
+            ? $"已应用模板「{name}」，请填入对应的 API Key 后点击测试连接。"
+            : $"已应用模板「{name}」（已自动复用百炼 API Key），可直接点击测试连接。";
     }
 
     private void UpdateVoskModelStatus()
@@ -453,15 +720,28 @@ public partial class SettingsWindow : Window
 
     private void SttProviderChanged(object sender, RoutedEventArgs e)
     {
-        if (CloudPanel == null || LocalPanel == null || DeepgramPanel == null || VoskPanel == null)
+        if (CloudPanel == null || LocalPanel == null || DeepgramPanel == null || VoskPanel == null
+            || SenseVoicePanel == null || DashScopePanel == null)
             return;
 
+        SenseVoicePanel.Visibility = Visibility.Collapsed;
+        DashScopePanel.Visibility = Visibility.Collapsed;
         CloudPanel.Visibility = Visibility.Collapsed;
         LocalPanel.Visibility = Visibility.Collapsed;
         DeepgramPanel.Visibility = Visibility.Collapsed;
         VoskPanel.Visibility = Visibility.Collapsed;
 
-        if (RadioCloud.IsChecked == true)
+        if (RadioSenseVoice.IsChecked == true)
+        {
+            SenseVoicePanel.Visibility = Visibility.Visible;
+            UpdateSenseVoiceStatus();
+        }
+        else if (RadioDashScope.IsChecked == true)
+        {
+            DashScopePanel.Visibility = Visibility.Visible;
+            UpdateDashScopeModelDesc();
+        }
+        else if (RadioCloud.IsChecked == true)
             CloudPanel.Visibility = Visibility.Visible;
         else if (RadioLocal.IsChecked == true)
         {
@@ -476,8 +756,11 @@ public partial class SettingsWindow : Window
             UpdateVoskModelStatus();
         }
 
+        UpdateSttGuide();
         UpdateLanguageWarning();
     }
+
+    private static readonly HashSet<string> SenseVoiceSupportedLangs = new() { "zh", "en", "ja", "ko", "auto", TargetLanguageText.MixedSourceCode };
 
     private void UpdateLanguageWarning()
     {
@@ -485,15 +768,23 @@ public partial class SettingsWindow : Window
 
         var langCode = GetSelectedSourceLangCode();
         var isVosk = RadioVosk.IsChecked == true;
+        var isSenseVoice = RadioSenseVoice.IsChecked == true;
+        var isDashScope = RadioDashScope.IsChecked == true;
         var isMixed = langCode == TargetLanguageText.MixedSourceCode;
 
         string? warning = null;
         if (isVosk && !VoskSupportedLangs.Contains(langCode))
             warning = $"⚠ Vosk 仅支持中文和英文识别，一次只能用一种。当前选择的语言 ({GetSelectedSourceLangDisplay()}) 可能无法正常工作。建议切换到 English 或中文，或使用其他 STT 提供商。";
+        else if (isSenseVoice && !SenseVoiceSupportedLangs.Contains(langCode))
+            warning = $"⚠ SenseVoice-Small 主要针对中/英/日/韩/粤语优化，当前语言 ({GetSelectedSourceLangDisplay()}) 建议改用 Whisper 或云端识别。";
+        else if (isMixed && isSenseVoice)
+            warning = "SenseVoice 原生支持中英混合识别（自动模式），无需额外设置。";
+        else if (isMixed && isDashScope)
+            warning = "百炼流式识别原生支持中英混合（自动传入 zh/en 语言提示）。";
         else if (isMixed && RadioDeepgram.IsChecked == true)
             warning = "中英混合会自动使用 Deepgram 的 nova-3 多语言模型，不受上面填写的模型影响。";
         else if (isMixed)
-            warning = "⚠ Whisper 每段只判断一种语言，同一句里中英混说时效果可能较差。混说场景建议用 Deepgram。";
+            warning = "⚠ Whisper 每段只判断一种语言，同一句里中英混说时效果可能较差。混说场景建议用本地 SenseVoice 或百炼流式。";
 
         TxtLangWarning.Text = warning ?? string.Empty;
         TxtLangWarning.Visibility = warning != null ? Visibility.Visible : Visibility.Collapsed;
@@ -515,7 +806,7 @@ public partial class SettingsWindow : Window
         var prevWhisperModel = tryPreserveModel && CmbLocalModel.SelectedItem is ComboBoxItem wi && wi.Tag is string wt ? wt : null;
         CmbLocalModel.Items.Clear();
         var whisperModels = GetWhisperModelsForLang(langCode);
-        foreach (var (display, model, _) in whisperModels)
+        foreach (var (display, model, _, _) in whisperModels)
             CmbLocalModel.Items.Add(new ComboBoxItem { Content = display, Tag = model });
 
         if (tryPreserveModel && prevWhisperModel != null)
@@ -569,7 +860,18 @@ public partial class SettingsWindow : Window
         TxtStatus.Text = string.Empty;
         var errors = new List<string>();
 
-        if (RadioCloud.IsChecked == true)
+        if (RadioSenseVoice.IsChecked == true)
+        {
+            var svModel = GetSelectedSenseVoiceModel();
+            if (!SenseVoiceStreamingService.IsModelDownloaded(svModel))
+                errors.Add($"SenseVoice ({svModel}) 模型或 Silero VAD 还没下载，请先点击「一键下载模型 + VAD」。");
+        }
+        else if (RadioDashScope.IsChecked == true)
+        {
+            if (string.IsNullOrWhiteSpace(TxtDashScopeApiKey.Password))
+                errors.Add("请填写阿里云百炼的 API Key。");
+        }
+        else if (RadioCloud.IsChecked == true)
         {
             if (string.IsNullOrWhiteSpace(TxtCloudBaseUrl.Text))
                 errors.Add("请填写云端识别的 Base URL。");
@@ -621,7 +923,27 @@ public partial class SettingsWindow : Window
         var sttOk = false;
         try
         {
-            if (RadioCloud.IsChecked == true)
+            if (RadioSenseVoice.IsChecked == true)
+            {
+                var svc = new SenseVoiceStreamingService(GetSelectedSenseVoiceModel(), GetSelectedSourceLangCode());
+                await svc.StartAsync(cts.Token);
+                sttOk = true;
+                await svc.StopAsync();
+                svc.Dispose();
+            }
+            else if (RadioDashScope.IsChecked == true)
+            {
+                var svc = new DashScopeStreamingService(
+                    TxtDashScopeApiKey.Password.Trim(),
+                    GetSelectedDashScopeModel(),
+                    GetSelectedSourceLangCode(),
+                    TxtDashScopeEndpoint.Text.Trim());
+                await svc.StartAsync(cts.Token);
+                sttOk = true;
+                await svc.StopAsync();
+                svc.Dispose();
+            }
+            else if (RadioCloud.IsChecked == true)
             {
                 var svc = new CloudWhisperService(
                     TxtCloudBaseUrl.Text.Trim(),
@@ -695,7 +1017,9 @@ public partial class SettingsWindow : Window
     private void SaveClick(object sender, RoutedEventArgs e)
     {
         var provider = SttProviderType.Cloud;
-        if (RadioLocal.IsChecked == true) provider = SttProviderType.Local;
+        if (RadioSenseVoice.IsChecked == true) provider = SttProviderType.StreamingSenseVoice;
+        else if (RadioDashScope.IsChecked == true) provider = SttProviderType.StreamingDashScope;
+        else if (RadioLocal.IsChecked == true) provider = SttProviderType.Local;
         else if (RadioDeepgram.IsChecked == true) provider = SttProviderType.StreamingDeepgram;
         else if (RadioVosk.IsChecked == true) provider = SttProviderType.StreamingVosk;
 
@@ -718,6 +1042,12 @@ public partial class SettingsWindow : Window
         var result = _original.Clone();
         result.Mode = mode;
         result.SttProvider = provider;
+        result.SenseVoiceModel = GetSelectedSenseVoiceModel();
+        result.DashScopeApiKey = TxtDashScopeApiKey.Password.Trim();
+        result.DashScopeModel = GetSelectedDashScopeModel();
+        result.DashScopeEndpoint = string.IsNullOrWhiteSpace(TxtDashScopeEndpoint.Text)
+            ? DashScopeStreamingService.DefaultEndpoint
+            : TxtDashScopeEndpoint.Text.Trim();
         result.CloudSttBaseUrl = TxtCloudBaseUrl.Text.Trim();
         result.CloudSttApiKey = TxtCloudApiKey.Password.Trim();
         result.CloudSttModel = TxtCloudModel.Text.Trim();
@@ -958,9 +1288,10 @@ public partial class SettingsWindow : Window
         return new[]
         {
             new TranslationContext { Name = "General", PromptSnippet = "" },
-            new TranslationContext { Name = "Dialogue", PromptSnippet = "Use conversational, natural tone. Preserve casual expressions and slang." },
-            new TranslationContext { Name = "Technical", PromptSnippet = "Use precise technical terminology. Keep technical terms, code, and abbreviations as-is." },
-            new TranslationContext { Name = "Academic", PromptSnippet = "Use formal academic register. Preserve citations, technical terms, and scholarly conventions." },
+            new TranslationContext { Name = "CS 赛事解说", PromptSnippet = "Counter-Strike 2 esports commentary and stream. Use authentic Chinese CS terminology (e.g., clutch=残局, eco=经济局, peek=拉枪/探点, rotate=转点, entry=首杀/突破, trade=补枪, retake=回防, flash=闪光, smoke=烟雾). Keep player IDs, team names, weapon names (AWP, AK, Deagle), and map callouts natural and concise with hype casting energy." },
+            new TranslationContext { Name = "日常直播", PromptSnippet = "Casual livestream and gaming commentary interacting with chat. Translate into lively, colloquial Chinese internet speech. Adapt slang, memes, and reactions naturally (e.g., chat=兄弟们/弹幕, cooked=寄了/完蛋, no way=不会吧/离谱). Keep sentences punchy, informal, and fix minor ASR speech-to-text typos by context." },
+            new TranslationContext { Name = "采访 / 脱口秀", PromptSnippet = "Talk show, podcast, stand-up comedy, and celebrity/player interviews. Prioritize natural spoken Chinese, humor, sarcasm, punchlines, and speaker personality over literal translation. Preserve tone, witty banter, and rhetorical timing; adapt cultural idioms smoothly while keeping real names and titles intact." },
+            new TranslationContext { Name = "计算机 / 学术课", PromptSnippet = "Computer science lectures, tech talks, and academic papers. Use accurate Chinese CS terminology while keeping code identifiers, APIs, commands, acronyms, and widely used English technical terms (e.g., Transformer, token, cache, thread, kernel) as-is. Keep phrasing clear, concise, and rigorous." },
         };
     }
 

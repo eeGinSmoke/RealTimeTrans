@@ -105,9 +105,10 @@ public partial class App : System.Windows.Application
             Config.TranslationContexts.AddRange(new[]
             {
                 new TranslationContext { Name = "General", PromptSnippet = "" },
-                new TranslationContext { Name = "Dialogue", PromptSnippet = "Use conversational, natural tone. Preserve casual expressions and slang." },
-                new TranslationContext { Name = "Technical", PromptSnippet = "Use precise technical terminology. Keep technical terms, code, and abbreviations as-is." },
-                new TranslationContext { Name = "Academic", PromptSnippet = "Use formal academic register. Preserve citations, technical terms, and scholarly conventions." },
+                new TranslationContext { Name = "CS 赛事解说", PromptSnippet = "Counter-Strike 2 esports commentary and stream. Use authentic Chinese CS terminology (e.g., clutch=残局, eco=经济局, peek=拉枪/探点, rotate=转点, entry=首杀/突破, trade=补枪, retake=回防, flash=闪光, smoke=烟雾). Keep player IDs, team names, weapon names (AWP, AK, Deagle), and map callouts natural and concise with hype casting energy." },
+                new TranslationContext { Name = "日常直播", PromptSnippet = "Casual livestream and gaming commentary interacting with chat. Translate into lively, colloquial Chinese internet speech. Adapt slang, memes, and reactions naturally (e.g., chat=兄弟们/弹幕, cooked=寄了/完蛋, no way=不会吧/离谱). Keep sentences punchy, informal, and fix minor ASR speech-to-text typos by context." },
+                new TranslationContext { Name = "采访 / 脱口秀", PromptSnippet = "Talk show, podcast, stand-up comedy, and celebrity/player interviews. Prioritize natural spoken Chinese, humor, sarcasm, punchlines, and speaker personality over literal translation. Preserve tone, witty banter, and rhetorical timing; adapt cultural idioms smoothly while keeping real names and titles intact." },
+                new TranslationContext { Name = "计算机 / 学术课", PromptSnippet = "Computer science lectures, tech talks, and academic papers. Use accurate Chinese CS terminology while keeping code identifiers, APIs, commands, acronyms, and widely used English technical terms (e.g., Transformer, token, cache, thread, kernel) as-is. Keep phrasing clear, concise, and rigorous." },
             });
         }
 
@@ -283,7 +284,10 @@ public partial class App : System.Windows.Application
         _audioCapture = new AudioCapture(_audioBuffer) { IgnoreSystemVolume = Config.CaptureIgnoresSystemVolume };
         _audioCapture.Notice += msg => _trayIcon?.ShowNotification("RealTimeTrans", msg);
 
-        var isStreaming = Config.SttProvider is SttProviderType.StreamingDeepgram or SttProviderType.StreamingVosk;
+        var isStreaming = Config.SttProvider is SttProviderType.StreamingDeepgram
+            or SttProviderType.StreamingVosk
+            or SttProviderType.StreamingSenseVoice
+            or SttProviderType.StreamingDashScope;
 
         if (isStreaming)
         {
@@ -415,6 +419,8 @@ public partial class App : System.Windows.Application
         SttProviderType.Cloud => "Cloud STT",
         SttProviderType.StreamingDeepgram => "Deepgram",
         SttProviderType.StreamingVosk => "Vosk",
+        SttProviderType.StreamingSenseVoice => "SenseVoice",
+        SttProviderType.StreamingDashScope => "百炼流式",
         _ => "STT"
     };
 
@@ -433,6 +439,10 @@ public partial class App : System.Windows.Application
             SttProviderType.StreamingDeepgram => new DeepgramStreamingService(
                 Config.DeepgramApiKey, Config.DeepgramModel, Config.SourceLangCode),
             SttProviderType.StreamingVosk => new VoskStreamingService(Config.VoskModelPath),
+            SttProviderType.StreamingSenseVoice => new SenseVoiceStreamingService(
+                Config.SenseVoiceModel, Config.SourceLangCode),
+            SttProviderType.StreamingDashScope => new DashScopeStreamingService(
+                Config.DashScopeApiKey, Config.DashScopeModel, Config.SourceLangCode, Config.DashScopeEndpoint),
             _ => throw new InvalidOperationException($"Unsupported streaming STT provider: {Config.SttProvider}")
         };
     }

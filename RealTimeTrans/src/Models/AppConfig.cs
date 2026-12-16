@@ -19,9 +19,15 @@ public class AppConfig
 
     public string LocalWhisperModel { get; set; } = "small";
 
+    public string SenseVoiceModel { get; set; } = "int8";
+
     public string DeepgramApiKey { get; set; } = string.Empty;
     public string DeepgramModel { get; set; } = "nova-2";
     public string DeepgramLanguage { get; set; } = "zh"; // Deprecated: use SourceLangCode
+
+    public string DashScopeApiKey { get; set; } = string.Empty;
+    public string DashScopeModel { get; set; } = "paraformer-realtime-v2";
+    public string DashScopeEndpoint { get; set; } = "wss://dashscope.aliyuncs.com/api-ws/v1/inference/";
 
     public string VoskModelPath { get; set; } = string.Empty;
 
@@ -104,7 +110,9 @@ public enum SttProviderType
     Local,
     Cloud,
     StreamingDeepgram,
-    StreamingVosk
+    StreamingVosk,
+    StreamingSenseVoice,
+    StreamingDashScope
 }
 
 /// <summary>
