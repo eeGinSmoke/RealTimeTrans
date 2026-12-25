@@ -16,7 +16,8 @@ public sealed record SubtitleSegment(
     string Original,
     string Translated,
     SegmentState State,
-    string? Error = null);
+    string? Error = null,
+    int? SpeakerId = null);
 
 public enum PipelineState
 {

@@ -159,6 +159,12 @@ public partial class SettingsWindow : Window
         if (CmbSenseVoiceModel.SelectedIndex < 0 && CmbSenseVoiceModel.Items.Count > 0)
             CmbSenseVoiceModel.SelectedIndex = 0;
 
+        ChkEnableSpeakerDiarization.IsChecked = config.EnableSpeakerDiarization;
+        ChkEnableSpeakerTurnSplit.IsChecked = config.EnableSpeakerTurnSplit;
+        var spkThreshold = Math.Clamp(config.SpeakerSimilarityThreshold, 0.30, 0.80);
+        SliderSpeakerThreshold.Value = spkThreshold;
+        LblSpeakerThreshold.Text = spkThreshold.ToString("0.00");
+
         // DashScope fields
         TxtDashScopeApiKey.Password = config.DashScopeApiKey;
         TxtDashScopeEndpoint.Text = string.IsNullOrWhiteSpace(config.DashScopeEndpoint)
@@ -401,6 +407,147 @@ public partial class SettingsWindow : Window
 
         TxtSenseVoicePath.Text = $"保存路径: {SenseVoiceStreamingService.ModelsDir}（优先走 hf-mirror 国内镜像）";
         SenseVoiceProgressBar.Visibility = Visibility.Collapsed;
+        UpdateSpeakerModelStatus();
+        UpdateSegModelStatus();
+    }
+
+    private void UpdateSegModelStatus()
+    {
+        if (TxtSegModelStatus == null) return;
+
+        var downloaded = SenseVoiceStreamingService.IsSegmentationModelDownloaded();
+        if (downloaded)
+        {
+            var actualMb = SenseVoiceStreamingService.GetSegmentationModelActualSize() / 1024.0 / 1024.0;
+            TxtSegModelStatus.Text = $"pyannote 3.0 分段模型已就绪 ({actualMb:0.0} MB)";
+            TxtSegModelStatus.Foreground = System.Windows.Media.Brushes.Green;
+            BtnDownloadSegModel.Content = "重新下载";
+        }
+        else
+        {
+            var expectedMb = SenseVoiceStreamingService.SegmentationModelExpectedBytes / 1024.0 / 1024.0;
+            TxtSegModelStatus.Text = $"分段模型未下载 (约 {expectedMb:0.0} MB)";
+            TxtSegModelStatus.Foreground = System.Windows.Media.Brushes.Orange;
+            BtnDownloadSegModel.Content = "下载分段模型 (5.7 MB)";
+        }
+
+        SegModelProgressBar.Visibility = Visibility.Collapsed;
+    }
+
+    private async void DownloadSegModelClick(object sender, RoutedEventArgs e)
+    {
+        BtnDownloadSegModel.IsEnabled = false;
+        BtnDownloadSegModel.Content = "下载中...";
+        SegModelProgressBar.Visibility = Visibility.Visible;
+        SegModelProgressBar.Value = 0;
+        TxtSegModelStatus.Text = "正在下载 pyannote 3.0 分段模型...";
+        TxtSegModelStatus.Foreground = System.Windows.Media.Brushes.Orange;
+
+        _downloadCts?.Cancel();
+        _downloadCts = new CancellationTokenSource();
+
+        var progress = new Progress<double>(p =>
+        {
+            SegModelProgressBar.Value = p * 100;
+            TxtSegModelStatus.Text = $"正在下载分段模型... {p:P0}";
+        });
+
+        try
+        {
+            await SenseVoiceStreamingService.DownloadSegmentationModelAsync(progress, _downloadCts.Token);
+            TxtSegModelStatus.Text = "分段模型下载完成！";
+            TxtSegModelStatus.Foreground = System.Windows.Media.Brushes.Green;
+            BtnDownloadSegModel.Content = "重新下载";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtSegModelStatus.Text = "下载已取消";
+            TxtSegModelStatus.Foreground = System.Windows.Media.Brushes.Gray;
+            BtnDownloadSegModel.Content = "下载分段模型 (5.7 MB)";
+        }
+        catch (Exception ex)
+        {
+            TxtSegModelStatus.Text = $"下载失败: {ex.Message}";
+            TxtSegModelStatus.Foreground = System.Windows.Media.Brushes.Red;
+            BtnDownloadSegModel.Content = "重试下载";
+        }
+        finally
+        {
+            BtnDownloadSegModel.IsEnabled = true;
+            SegModelProgressBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateSpeakerModelStatus()
+    {
+        if (TxtSpeakerModelStatus == null) return;
+
+        var downloaded = SenseVoiceStreamingService.IsSpeakerModelDownloaded();
+        if (downloaded)
+        {
+            var actualSize = SenseVoiceStreamingService.GetSpeakerModelActualSize();
+            TxtSpeakerModelStatus.Text = $"CAM++ 声纹模型已就绪 ({actualSize / 1024 / 1024} MB)";
+            TxtSpeakerModelStatus.Foreground = System.Windows.Media.Brushes.Green;
+            BtnDownloadSpeakerModel.Content = "重新下载";
+        }
+        else
+        {
+            TxtSpeakerModelStatus.Text = $"声纹模型未下载 (约 {SenseVoiceStreamingService.SpeakerModelExpectedBytes / 1024 / 1024} MB)";
+            TxtSpeakerModelStatus.Foreground = System.Windows.Media.Brushes.Orange;
+            BtnDownloadSpeakerModel.Content = "下载声纹模型 (27 MB)";
+        }
+
+        SpeakerModelProgressBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void SpeakerThresholdSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (LblSpeakerThreshold == null) return;
+        LblSpeakerThreshold.Text = e.NewValue.ToString("0.00");
+    }
+
+    private async void DownloadSpeakerModelClick(object sender, RoutedEventArgs e)
+    {
+        BtnDownloadSpeakerModel.IsEnabled = false;
+        BtnDownloadSpeakerModel.Content = "下载中...";
+        SpeakerModelProgressBar.Visibility = Visibility.Visible;
+        SpeakerModelProgressBar.Value = 0;
+        TxtSpeakerModelStatus.Text = "正在下载 CAM++ 声纹模型...";
+        TxtSpeakerModelStatus.Foreground = System.Windows.Media.Brushes.Orange;
+
+        _downloadCts?.Cancel();
+        _downloadCts = new CancellationTokenSource();
+
+        var progress = new Progress<double>(p =>
+        {
+            SpeakerModelProgressBar.Value = p * 100;
+            TxtSpeakerModelStatus.Text = $"正在下载声纹模型... {p:P0}";
+        });
+
+        try
+        {
+            await SenseVoiceStreamingService.DownloadSpeakerModelAsync(progress, _downloadCts.Token);
+            TxtSpeakerModelStatus.Text = "声纹模型下载完成！";
+            TxtSpeakerModelStatus.Foreground = System.Windows.Media.Brushes.Green;
+            BtnDownloadSpeakerModel.Content = "重新下载";
+        }
+        catch (OperationCanceledException)
+        {
+            TxtSpeakerModelStatus.Text = "下载已取消";
+            TxtSpeakerModelStatus.Foreground = System.Windows.Media.Brushes.Gray;
+            BtnDownloadSpeakerModel.Content = "下载声纹模型 (27 MB)";
+        }
+        catch (Exception ex)
+        {
+            TxtSpeakerModelStatus.Text = $"下载失败: {ex.Message}";
+            TxtSpeakerModelStatus.Foreground = System.Windows.Media.Brushes.Red;
+            BtnDownloadSpeakerModel.Content = "重试下载";
+        }
+        finally
+        {
+            BtnDownloadSpeakerModel.IsEnabled = true;
+            SpeakerModelProgressBar.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void UpdateDashScopeModelDesc()
@@ -925,7 +1072,12 @@ public partial class SettingsWindow : Window
         {
             if (RadioSenseVoice.IsChecked == true)
             {
-                var svc = new SenseVoiceStreamingService(GetSelectedSenseVoiceModel(), GetSelectedSourceLangCode());
+                var svc = new SenseVoiceStreamingService(
+                    GetSelectedSenseVoiceModel(),
+                    GetSelectedSourceLangCode(),
+                    ChkEnableSpeakerDiarization.IsChecked == true,
+                    SliderSpeakerThreshold.Value,
+                    ChkEnableSpeakerTurnSplit.IsChecked == true);
                 await svc.StartAsync(cts.Token);
                 sttOk = true;
                 await svc.StopAsync();
@@ -1043,6 +1195,9 @@ public partial class SettingsWindow : Window
         result.Mode = mode;
         result.SttProvider = provider;
         result.SenseVoiceModel = GetSelectedSenseVoiceModel();
+        result.EnableSpeakerDiarization = ChkEnableSpeakerDiarization.IsChecked == true;
+        result.EnableSpeakerTurnSplit = ChkEnableSpeakerTurnSplit.IsChecked == true;
+        result.SpeakerSimilarityThreshold = Math.Round(SliderSpeakerThreshold.Value, 2);
         result.DashScopeApiKey = TxtDashScopeApiKey.Password.Trim();
         result.DashScopeModel = GetSelectedDashScopeModel();
         result.DashScopeEndpoint = string.IsNullOrWhiteSpace(TxtDashScopeEndpoint.Text)

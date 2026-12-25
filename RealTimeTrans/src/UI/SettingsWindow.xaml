@@ -613,7 +613,63 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <TextBlock x:Name="TxtSenseVoicePath" Style="{StaticResource FootNote}"/>
+                                    <TextBlock x:Name="TxtSenseVoicePath" Style="{StaticResource FootNote}" Margin="0,0,0,12"/>
+
+                                    <!-- Speaker diarization (MVP: CAM++ online clustering) -->
+                                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                                        <StackPanel>
+                                            <CheckBox x:Name="ChkEnableSpeakerDiarization" Margin="0,0,0,4"
+                                                      Content="区分不同说话人（MVP：本地 CAM++ 声纹标签 S1 / S2）"/>
+                                            <TextBlock Style="{StaticResource FootNote}" Margin="0,0,0,8"
+                                                       Text="使用已安装的 Sherpa-ONNX 提取每句声纹并在线聚类，纯 CPU 额外耗时仅 15~40ms，点击字幕左侧标签可临时改名。适合采访、脱口秀、双人解说（双人同时叠音抢话时无法完全拆开）。"/>
+
+                                            <Border Style="{StaticResource StatusPanel}">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="TxtSpeakerModelStatus" Text="检查中..."
+                                                               FontSize="12" Margin="0,0,0,6"/>
+                                                    <ProgressBar x:Name="SpeakerModelProgressBar" Height="6"
+                                                                 Foreground="{StaticResource AccentBrush}"
+                                                                 Visibility="Collapsed" Margin="0,0,0,8"/>
+                                                    <Button x:Name="BtnDownloadSpeakerModel" Content="下载声纹模型 (27 MB)"
+                                                            HorizontalAlignment="Left"
+                                                            Click="DownloadSpeakerModelClick"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Grid Margin="0,8,0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="120"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="42"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Style="{StaticResource SliderLabel}" Text="声纹相似度阈值"/>
+                                                <Slider x:Name="SliderSpeakerThreshold" Grid.Column="1"
+                                                        Minimum="0.30" Maximum="0.80" TickFrequency="0.02" IsSnapToTickEnabled="True"
+                                                        Value="0.50" ValueChanged="SpeakerThresholdSliderChanged"/>
+                                                <TextBlock x:Name="LblSpeakerThreshold" Grid.Column="2" Style="{StaticResource SliderValue}" Text="0.50"/>
+                                            </Grid>
+                                            <TextBlock Style="{StaticResource FootNote}"
+                                                       Text="数值越高越容易拆分出新说话人（默认 0.50）：干净采访建议 0.50~0.56，背景吵闹/CS 直播可调到 0.42~0.48。"/>
+
+                                            <CheckBox x:Name="ChkEnableSpeakerTurnSplit" Margin="0,12,0,4"
+                                                      Content="进阶：长段内无停顿换人自动切分（pyannote 3.0，≥3.5 秒触发）"/>
+                                            <TextBlock Style="{StaticResource FootNote}" Margin="0,0,0,8"
+                                                       Text="短句零额外延迟；遇到超过 3.5 秒且无明显停顿的长段（如 CS 双人抢话、脱口秀接梗），自动检测换人点并拆成多条独立字幕。"/>
+
+                                            <Border Style="{StaticResource StatusPanel}">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="TxtSegModelStatus" Text="检查中..."
+                                                               FontSize="12" Margin="0,0,0,6"/>
+                                                    <ProgressBar x:Name="SegModelProgressBar" Height="6"
+                                                                 Foreground="{StaticResource AccentBrush}"
+                                                                 Visibility="Collapsed" Margin="0,0,0,8"/>
+                                                    <Button x:Name="BtnDownloadSegModel" Content="下载分段模型 (5.7 MB)"
+                                                            HorizontalAlignment="Left"
+                                                            Click="DownloadSegModelClick"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
 
                                 <!-- Alibaba Cloud Bailian (DashScope) streaming fields -->

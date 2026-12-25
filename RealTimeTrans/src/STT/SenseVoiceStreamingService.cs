@@ -21,6 +21,13 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
     public static readonly string ModelsDir = Path.Combine(
         AppContext.BaseDirectory, "Models", "sense-voice");
 
+    public const string SpeakerModelFileName = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx";
+    public const long SpeakerModelExpectedBytes = 28_281_165L;
+
+    public const string SegmentationModelFileName = "pyannote_segmentation_3.0.onnx";
+    public const long SegmentationModelExpectedBytes = 5_992_913L;
+    private const double MinDiarizeSplitDurationSeconds = 3.5;
+
     public sealed record ModelSpec(
         string Key,
         string DisplayName,
@@ -46,8 +53,14 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
 
     private readonly string _variant;
     private readonly string _language;
+    private readonly bool _enableSpeakerDiarization;
+    private readonly double _speakerSimilarityThreshold;
+    private readonly bool _enableSpeakerTurnSplit;
     private VoiceActivityDetector? _vad;
     private OfflineRecognizer? _recognizer;
+    private SpeakerEmbeddingExtractor? _speakerExtractor;
+    private OfflineSpeakerDiarization? _diarizer;
+    private OnlineSpeakerTracker? _speakerTracker;
     private Channel<float[]>? _audioChannel;
     private CancellationTokenSource? _cts;
     private Task? _workerTask;
@@ -56,10 +69,18 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
     public event Action<SttResult>? ResultReceived;
     public event Action<SttConnectionStatus>? ConnectionChanged;
 
-    public SenseVoiceStreamingService(string variant = "int8", string language = "auto")
+    public SenseVoiceStreamingService(
+        string variant = "int8",
+        string language = "auto",
+        bool enableSpeakerDiarization = false,
+        double speakerSimilarityThreshold = OnlineSpeakerTracker.DefaultSimilarityThreshold,
+        bool enableSpeakerTurnSplit = false)
     {
         _variant = NormalizeVariant(variant);
         _language = MapSenseVoiceLanguage(language);
+        _enableSpeakerDiarization = enableSpeakerDiarization;
+        _speakerSimilarityThreshold = speakerSimilarityThreshold;
+        _enableSpeakerTurnSplit = enableSpeakerTurnSplit;
     }
 
     public static ModelSpec GetModelSpec(string? variant)
@@ -97,6 +118,67 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         var spec = GetModelSpec(variant);
         var modelPath = Path.Combine(ModelsDir, spec.ModelFileName);
         return File.Exists(modelPath) ? new FileInfo(modelPath).Length : 0;
+    }
+
+    public static bool IsSpeakerModelDownloaded()
+    {
+        var path = Path.Combine(ModelsDir, SpeakerModelFileName);
+        return File.Exists(path);
+    }
+
+    public static long GetSpeakerModelActualSize()
+    {
+        var path = Path.Combine(ModelsDir, SpeakerModelFileName);
+        return File.Exists(path) ? new FileInfo(path).Length : 0;
+    }
+
+    public static async Task DownloadSpeakerModelAsync(IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(ModelsDir);
+        var urls = new[]
+        {
+            $"https://hf-mirror.com/csukuangfj/speaker-embedding-models/resolve/main/{SpeakerModelFileName}",
+            $"https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/{SpeakerModelFileName}",
+            $"https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/main/{SpeakerModelFileName}",
+        };
+        var targetPath = Path.Combine(ModelsDir, SpeakerModelFileName);
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+        await DownloadWithFallbackAsync(
+            http,
+            urls,
+            targetPath,
+            p => progress?.Report(Math.Clamp(p, 0.0, 1.0)),
+            ct);
+    }
+
+    public static bool IsSegmentationModelDownloaded()
+    {
+        var path = Path.Combine(ModelsDir, SegmentationModelFileName);
+        return File.Exists(path);
+    }
+
+    public static long GetSegmentationModelActualSize()
+    {
+        var path = Path.Combine(ModelsDir, SegmentationModelFileName);
+        return File.Exists(path) ? new FileInfo(path).Length : 0;
+    }
+
+    public static async Task DownloadSegmentationModelAsync(IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(ModelsDir);
+        var urls = new[]
+        {
+            "https://hf-mirror.com/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx",
+            "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx",
+        };
+        var targetPath = Path.Combine(ModelsDir, SegmentationModelFileName);
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        await DownloadWithFallbackAsync(
+            http,
+            urls,
+            targetPath,
+            p => progress?.Report(Math.Clamp(p, 0.0, 1.0)),
+            ct);
     }
 
     public static async Task DownloadModelAsync(string? variant, IProgress<double>? progress = null, CancellationToken ct = default)
@@ -256,6 +338,78 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
 
         AppLog.Write($"SenseVoice + Silero VAD 已加载: {_variant} (lang={_language})，用时 {started.ElapsedMilliseconds}ms");
 
+        if (_enableSpeakerDiarization)
+        {
+            var spkModelPath = Path.Combine(ModelsDir, SpeakerModelFileName);
+            if (File.Exists(spkModelPath))
+            {
+                try
+                {
+                    var spkSw = Stopwatch.StartNew();
+                    var spkConfig = new SpeakerEmbeddingExtractorConfig
+                    {
+                        Model = spkModelPath,
+                        NumThreads = 2,
+                        Provider = "cpu",
+                        Debug = 0
+                    };
+                    _speakerExtractor = new SpeakerEmbeddingExtractor(spkConfig);
+                    _speakerTracker = new OnlineSpeakerTracker(_speakerSimilarityThreshold);
+                    AppLog.Write($"CAM++ 声纹模型已加载 (阈值={_speakerSimilarityThreshold:0.00}, 维度={_speakerExtractor.Dim})，用时 {spkSw.ElapsedMilliseconds}ms");
+
+                    if (_enableSpeakerTurnSplit)
+                    {
+                        var segModelPath = Path.Combine(ModelsDir, SegmentationModelFileName);
+                        if (File.Exists(segModelPath))
+                        {
+                            try
+                            {
+                                var diarSw = Stopwatch.StartNew();
+                                var diarConfig = new OfflineSpeakerDiarizationConfig();
+                                diarConfig.Segmentation.Pyannote.Model = segModelPath;
+                                diarConfig.Segmentation.NumThreads = 2;
+                                diarConfig.Segmentation.Provider = "cpu";
+                                diarConfig.Segmentation.Debug = 0;
+                                diarConfig.Embedding.Model = spkModelPath;
+                                diarConfig.Embedding.NumThreads = 2;
+                                diarConfig.Embedding.Provider = "cpu";
+                                diarConfig.Embedding.Debug = 0;
+                                // FastClusteringConfig.Threshold is cosine distance (1 - similarity):
+                                // higher distance merges more aggressively (fewer speakers).
+                                diarConfig.Clustering.NumClusters = -1;
+                                diarConfig.Clustering.Threshold = (float)Math.Clamp(1.0 - _speakerSimilarityThreshold, 0.25, 0.80);
+                                diarConfig.MinDurationOn = 0.30f;
+                                diarConfig.MinDurationOff = 0.25f;
+                                _diarizer = new OfflineSpeakerDiarization(diarConfig);
+                                AppLog.Write($"pyannote 3.0 分段切分器已加载 (距离阈值={diarConfig.Clustering.Threshold:0.00})，用时 {diarSw.ElapsedMilliseconds}ms");
+                            }
+                            catch (Exception ex)
+                            {
+                                _diarizer?.Dispose();
+                                _diarizer = null;
+                                AppLog.Write($"pyannote 3.0 分段切分器加载失败，将仅使用 MVP 整句识别: {ex.Message}");
+                            }
+                        }
+                        else
+                        {
+                            AppLog.Write($"未找到 pyannote 分段模型 ({SegmentationModelFileName})，将仅使用 MVP 整句识别");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _speakerExtractor?.Dispose();
+                    _speakerExtractor = null;
+                    _speakerTracker = null;
+                    AppLog.Write($"CAM++ 声纹模型加载失败，将忽略说话人标识: {ex.Message}");
+                }
+            }
+            else
+            {
+                AppLog.Write($"未找到 CAM++ 声纹模型 ({SpeakerModelFileName})，将不显示说话人标识");
+            }
+        }
+
         _audioChannel = Channel.CreateBounded<float[]>(new BoundedChannelOptions(64)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
@@ -328,20 +482,111 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
             if (samples == null || samples.Length < SampleRate / 5) // skip <200ms blips
                 continue;
 
-            var prepared = NormalizeAndPadSamples(samples);
+            var durationSeconds = (double)samples.Length / SampleRate;
+            var (normalized, prepared) = NormalizeAndPadSamples(samples);
 
-            var sw = Stopwatch.StartNew();
-            using var stream = _recognizer!.CreateStream();
-            stream.AcceptWaveform(SampleRate, prepared);
-            _recognizer.Decode(stream);
-
-            var rawText = stream.Result.Text;
-            var cleaned = CleanSenseVoiceText(rawText);
-            if (!string.IsNullOrWhiteSpace(cleaned))
+            // Slow path: only for long utterances (>=3.5s) where two speakers may hand off with no VAD pause.
+            if (_diarizer != null && _speakerExtractor != null && _speakerTracker != null && durationSeconds >= MinDiarizeSplitDurationSeconds)
             {
-                AppLog.Write($"SenseVoice 识别完成: 音频={samples.Length * 1000 / SampleRate}ms 用时={sw.ElapsedMilliseconds}ms 字数={cleaned.Length}");
-                ResultReceived?.Invoke(new SttResult(cleaned, IsFinal: true));
+                if (TryProcessMultiSpeakerSegment(normalized, ct))
+                    continue;
             }
+
+            // Fast path: transcribe and identify the whole segment directly.
+            TranscribeAndEmit(normalized, prepared, durationSeconds, turnLabel: null);
+        }
+    }
+
+    private bool TryProcessMultiSpeakerSegment(float[] normalized, CancellationToken ct)
+    {
+        try
+        {
+            var splitSw = Stopwatch.StartNew();
+            var rawSegments = _diarizer!.Process(normalized);
+            var splitMs = splitSw.ElapsedMilliseconds;
+            if (rawSegments == null || rawSegments.Length < 2)
+                return false;
+
+            var rawTurns = new List<SpeakerTurnSplitter.RawTurn>(rawSegments.Length);
+            foreach (var seg in rawSegments)
+                rawTurns.Add(new SpeakerTurnSplitter.RawTurn(seg.Start, seg.End, seg.Speaker));
+
+            var ranges = SpeakerTurnSplitter.BuildTurnRanges(
+                rawTurns,
+                normalized.Length,
+                SampleRate,
+                minTurnSeconds: 0.65,
+                padSamples: SampleRate * 40 / 1000);
+
+            if (ranges.Count < 2)
+                return false;
+
+            for (int i = 0; i < ranges.Count && !ct.IsCancellationRequested; i++)
+            {
+                var range = ranges[i];
+                var slice = new float[range.Length];
+                Array.Copy(normalized, range.StartSample, slice, 0, range.Length);
+                var (subNorm, subPad) = NormalizeAndPadSamples(slice);
+                var subDuration = (double)slice.Length / SampleRate;
+                TranscribeAndEmit(subNorm, subPad, subDuration, $"切分={i + 1}/{ranges.Count}({splitMs}ms)");
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"pyannote split failed, falling back to fast path: {ex.Message}");
+            AppLog.Write($"长段换人切分异常，已回退整句识别: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void TranscribeAndEmit(float[] normalized, float[] prepared, double durationSeconds, string? turnLabel)
+    {
+        var sw = Stopwatch.StartNew();
+        using var stream = _recognizer!.CreateStream();
+        stream.AcceptWaveform(SampleRate, prepared);
+        _recognizer.Decode(stream);
+
+        var rawText = stream.Result.Text;
+        var cleaned = CleanSenseVoiceText(rawText);
+        if (string.IsNullOrWhiteSpace(cleaned))
+            return;
+
+        var asrMs = sw.ElapsedMilliseconds;
+        int? speakerId = null;
+        long spkMs = 0;
+
+        if (_speakerExtractor != null && _speakerTracker != null)
+        {
+            var spkSw = Stopwatch.StartNew();
+            speakerId = IdentifySpeaker(normalized, durationSeconds);
+            spkMs = spkSw.ElapsedMilliseconds;
+        }
+
+        var spkInfo = speakerId.HasValue ? $" 说话人=S{speakerId.Value}({spkMs}ms)" : string.Empty;
+        var turnInfo = turnLabel != null ? $" {turnLabel}" : string.Empty;
+        AppLog.Write($"SenseVoice 识别完成: 音频={(int)(durationSeconds * 1000)}ms 用时={asrMs}ms{spkInfo}{turnInfo} 字数={cleaned.Length}");
+        ResultReceived?.Invoke(new SttResult(cleaned, IsFinal: true, SpeakerId: speakerId));
+    }
+
+    private int? IdentifySpeaker(float[] normalizedSamples, double durationSeconds)
+    {
+        try
+        {
+            using var spkStream = _speakerExtractor!.CreateStream();
+            spkStream.AcceptWaveform(SampleRate, normalizedSamples);
+            spkStream.InputFinished();
+            if (!_speakerExtractor.IsReady(spkStream))
+                return null;
+
+            var embedding = _speakerExtractor.Compute(spkStream);
+            return _speakerTracker!.Assign(embedding, durationSeconds);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Speaker embedding failed: {ex.Message}");
+            return null;
         }
     }
 
@@ -372,10 +617,11 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
     }
 
     /// <summary>
-    /// Normalizes segment amplitude and adds 160ms silence padding on both ends.
-    /// SenseVoice CTC/encoder can clip the first or last syllable when speech sits right on frame 0/N.
+    /// Normalizes segment amplitude and also builds a 160ms silence-padded copy for SenseVoice.
+    /// SenseVoice CTC/encoder can clip the first or last syllable when speech sits right on frame 0/N,
+    /// while CAM++ prefers unpadded normalized speech so short utterances aren't diluted by zeros.
     /// </summary>
-    internal static float[] NormalizeAndPadSamples(float[] samples)
+    internal static (float[] Normalized, float[] Padded) NormalizeAndPadSamples(float[] samples)
     {
         const int padSamples = SampleRate * 160 / 1000; // 160ms = 2560 samples
         float peak = 0f;
@@ -386,11 +632,16 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         }
 
         float scale = peak > 0.004f ? Math.Min(0.85f / peak, 10.0f) : 1.0f;
+        var normalized = new float[samples.Length];
         var padded = new float[samples.Length + padSamples * 2];
         for (int i = 0; i < samples.Length; i++)
-            padded[padSamples + i] = Math.Clamp(samples[i] * scale, -1.0f, 1.0f);
+        {
+            var v = Math.Clamp(samples[i] * scale, -1.0f, 1.0f);
+            normalized[i] = v;
+            padded[padSamples + i] = v;
+        }
 
-        return padded;
+        return (normalized, padded);
     }
 
     internal static string CleanSenseVoiceText(string? raw)
@@ -424,6 +675,11 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         _vad = null;
         _recognizer?.Dispose();
         _recognizer = null;
+        _diarizer?.Dispose();
+        _diarizer = null;
+        _speakerExtractor?.Dispose();
+        _speakerExtractor = null;
+        _speakerTracker = null;
     }
 
     public void Dispose()
@@ -435,6 +691,8 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         _audioChannel?.Writer.TryComplete();
         _vad?.Dispose();
         _recognizer?.Dispose();
+        _diarizer?.Dispose();
+        _speakerExtractor?.Dispose();
         _cts?.Dispose();
     }
 }

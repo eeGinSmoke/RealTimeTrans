@@ -461,15 +461,15 @@ public class TranslationPipeline : IDisposable
             return;
         }
 
-        if (ShowDirectlyIfInTargetLanguage(result.Text))
+        if (ShowDirectlyIfInTargetLanguage(result.Text, result.SpeakerId))
             return;
 
         // Emit the row here, in arrival order, before any translation work can reorder things.
-        var segment = StartSegment(result.Text);
+        var segment = StartSegment(result.Text, result.SpeakerId);
         _ = Task.Run(() => TranslateSegmentAsync(segment));
     }
 
-    private bool ShowDirectlyIfInTargetLanguage(string text)
+    private bool ShowDirectlyIfInTargetLanguage(string text, int? speakerId = null)
     {
         if (!SkipTranslationForTargetLanguage ||
             TargetLanguageText.NeedsTranslation(text, TargetLangCode, SourceLangCode))
@@ -477,7 +477,7 @@ public class TranslationPipeline : IDisposable
 
         Interlocked.Increment(ref _rowsShown);
         SegmentChanged?.Invoke(new SubtitleSegment(
-            Interlocked.Increment(ref s_lastSegmentId), text, text, SegmentState.Done));
+            Interlocked.Increment(ref s_lastSegmentId), text, text, SegmentState.Done, SpeakerId: speakerId));
         return true;
     }
 
@@ -493,10 +493,10 @@ public class TranslationPipeline : IDisposable
         }
     }
 
-    private SubtitleSegment StartSegment(string original)
+    private SubtitleSegment StartSegment(string original, int? speakerId = null)
     {
         var segment = new SubtitleSegment(
-            Interlocked.Increment(ref s_lastSegmentId), original, string.Empty, SegmentState.Translating);
+            Interlocked.Increment(ref s_lastSegmentId), original, string.Empty, SegmentState.Translating, SpeakerId: speakerId);
 
         Interlocked.Increment(ref _rowsShown);
         lock (_statusLock) _activeTranslations++;

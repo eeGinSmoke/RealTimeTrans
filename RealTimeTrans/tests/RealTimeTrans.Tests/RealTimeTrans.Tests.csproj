@@ -22,6 +22,8 @@
     <Compile Include="..\..\src\STT\IStreamingSttService.cs" Link="Linked\STT\IStreamingSttService.cs" />
     <Compile Include="..\..\src\STT\DeepgramStreamingService.cs" Link="Linked\STT\DeepgramStreamingService.cs" />
     <Compile Include="..\..\src\STT\DashScopeStreamingService.cs" Link="Linked\STT\DashScopeStreamingService.cs" />
+    <Compile Include="..\..\src\STT\OnlineSpeakerTracker.cs" Link="Linked\STT\OnlineSpeakerTracker.cs" />
+    <Compile Include="..\..\src\STT\SpeakerTurnSplitter.cs" Link="Linked\STT\SpeakerTurnSplitter.cs" />
   </ItemGroup>
 
   <ItemGroup>

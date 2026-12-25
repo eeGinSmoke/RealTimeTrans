@@ -20,6 +20,9 @@ public class AppConfig
     public string LocalWhisperModel { get; set; } = "small";
 
     public string SenseVoiceModel { get; set; } = "int8";
+    public bool EnableSpeakerDiarization { get; set; } = false;
+    public bool EnableSpeakerTurnSplit { get; set; } = false;
+    public double SpeakerSimilarityThreshold { get; set; } = 0.50;
 
     public string DeepgramApiKey { get; set; } = string.Empty;
     public string DeepgramModel { get; set; } = "nova-2";

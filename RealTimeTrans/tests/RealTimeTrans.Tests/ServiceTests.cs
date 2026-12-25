@@ -99,6 +99,74 @@ public class LlmTranslatorTests
         var hbJson = "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":{\"text\":\"\",\"sentence_end\":false,\"heartbeat\":true}}}}";
         Assert.Null(DashScopeStreamingService.ParseTranscriptResult(hbJson));
     }
+
+    [Fact]
+    public void OnlineSpeakerTracker_ClustersDistinctSpeakersAndGuardsShortBlips()
+    {
+        var tracker = new OnlineSpeakerTracker(similarityThreshold: 0.55, maxSpeakers: 3, minEnrollDurationSeconds: 0.6);
+
+        // Zero/invalid vectors are ignored
+        Assert.Null(tracker.Assign(new float[] { 0f, 0f, 0f }, 1.2));
+
+        // First very short utterance does not enroll S1
+        Assert.Null(tracker.Assign(new float[] { 1f, 0f, 0f }, 0.3));
+        Assert.Equal(0, tracker.SpeakerCount);
+
+        // Normal utterances enroll S1 and S2
+        Assert.Equal(1, tracker.Assign(new float[] { 1f, 0.05f, 0f }, 1.5));
+        Assert.Equal(1, tracker.Assign(new float[] { 0.98f, 0.12f, 0f }, 1.2));
+        Assert.Equal(2, tracker.Assign(new float[] { 0f, 1f, 0.05f }, 1.4));
+        Assert.Equal(2, tracker.SpeakerCount);
+
+        // Short filler with orthogonal vector does not mint S3
+        var shortId = tracker.Assign(new float[] { 0f, 0f, 1f }, 0.3);
+        Assert.NotNull(shortId);
+        Assert.Equal(2, tracker.SpeakerCount);
+
+        // Long distinct speaker enrolls S3; 4th speaker clamps to closest existing (no S4)
+        Assert.Equal(3, tracker.Assign(new float[] { 0f, 0f, 1f }, 1.1));
+        Assert.Equal(3, tracker.SpeakerCount);
+        var fourth = tracker.Assign(new float[] { -1f, 0.05f, 0f }, 1.5);
+        Assert.InRange(fourth!.Value, 1, 3);
+        Assert.Equal(3, tracker.SpeakerCount);
+
+        tracker.Reset();
+        Assert.Equal(0, tracker.SpeakerCount);
+    }
+
+    [Fact]
+    public void SpeakerTurnSplitter_MergesSameSpeakerAndDropsMicroFragments()
+    {
+        const int sr = 16000;
+        const int totalSamples = sr * 8; // 8s audio
+
+        // Only one distinct speaker -> empty (keep intact)
+        var single = SpeakerTurnSplitter.BuildTurnRanges(
+            new[]
+            {
+                new SpeakerTurnSplitter.RawTurn(0.0, 3.0, 0),
+                new SpeakerTurnSplitter.RawTurn(3.2, 7.8, 0),
+            },
+            totalSamples, sr);
+        Assert.Empty(single);
+
+        // Two genuine speakers with a tiny 0.2s glitch in between -> clean 2-turn split at midpoint
+        var split = SpeakerTurnSplitter.BuildTurnRanges(
+            new[]
+            {
+                new SpeakerTurnSplitter.RawTurn(0.0, 3.8, 0),
+                new SpeakerTurnSplitter.RawTurn(3.85, 4.05, 1), // tiny fragment absorbed
+                new SpeakerTurnSplitter.RawTurn(4.06, 4.20, 0), // absorbed -> merges with turn 0
+                new SpeakerTurnSplitter.RawTurn(4.40, 7.9, 1),
+            },
+            totalSamples, sr, minTurnSeconds: 0.65);
+
+        Assert.Equal(2, split.Count);
+        Assert.Equal(0, split[0].StartSample);
+        Assert.Equal(totalSamples, split[1].EndSample);
+        Assert.Equal(split[0].EndSample, split[1].StartSample);
+        Assert.NotEqual(split[0].LocalSpeaker, split[1].LocalSpeaker);
+    }
 }
 
 /// <summary>Exercises the real WebSocket code against a local server that behaves like Deepgram.</summary>

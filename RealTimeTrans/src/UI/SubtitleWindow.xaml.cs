@@ -59,6 +59,11 @@ public partial class SubtitleWindow : Window
     // belongs to a row that was already trimmed or cleared.
     private readonly List<SegmentRow> _rows = new();
     private readonly Dictionary<long, SegmentRow> _rowsById = new();
+    private readonly Dictionary<int, string> _speakerNames = new();
+    private Primitives.Popup? _renamePopup;
+    private Controls.TextBox? _renameInput;
+    private TextBlock? _renameHint;
+    private int _renamingSpeakerId;
     private long _lastSegmentId;
     private bool _followTail = true;
 
@@ -130,7 +135,7 @@ public partial class SubtitleWindow : Window
         };
         _hideControlTimer.Tick += (_, _) =>
         {
-            if (ContextComboBox.IsDropDownOpen || _overflowMenu?.IsOpen == true)
+            if (ContextComboBox.IsDropDownOpen || _overflowMenu?.IsOpen == true || _renamePopup?.IsOpen == true)
                 return; // Popups sit outside the window, so the mouse "left" while using them
 
             _hideControlTimer.Stop();
@@ -213,7 +218,7 @@ public partial class SubtitleWindow : Window
         ClearInterim();
         foreach (var row in _rows.Where(r => r.Segment.State == SegmentState.Translating))
         {
-            row.Update(row.Segment with { State = SegmentState.Failed, Error = "已中断" }, _rowStyle);
+            row.Update(row.Segment with { State = SegmentState.Failed, Error = "已中断" }, _rowStyle, GetSpeakerLabel);
         }
     }
 
@@ -235,7 +240,7 @@ public partial class SubtitleWindow : Window
             // This sentence is what the interim row was showing; the row takes its place.
             ClearInterim();
 
-            row = new SegmentRow(segment);
+            row = new SegmentRow(segment, OpenSpeakerRename);
             row.Root.Background = _rowBacking;
             _rows.Add(row);
             _rowsById[segment.Id] = row;
@@ -246,7 +251,107 @@ public partial class SubtitleWindow : Window
             TrimRows();
         }
 
-        row.Update(segment, _rowStyle);
+        row.Update(segment, _rowStyle, GetSpeakerLabel);
+    }
+
+    private string GetSpeakerLabel(int speakerId) =>
+        _speakerNames.TryGetValue(speakerId, out var custom) && !string.IsNullOrWhiteSpace(custom)
+            ? custom
+            : $"S{speakerId}";
+
+    private void OpenSpeakerRename(int speakerId, FrameworkElement anchor)
+    {
+        if (_renamePopup == null)
+        {
+            _renameInput = new Controls.TextBox
+            {
+                MinWidth = 110,
+                Padding = new Thickness(6, 3, 6, 3),
+                FontSize = 12,
+                Background = new Media.SolidColorBrush(Media.Color.FromRgb(0x1F, 0x29, 0x37)),
+                Foreground = Media.Brushes.White,
+                CaretBrush = Media.Brushes.White,
+                BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(0x63, 0x66, 0xF1)),
+                BorderThickness = new Thickness(1),
+            };
+            _renameHint = new TextBlock
+            {
+                FontSize = 10,
+                Foreground = new Media.SolidColorBrush(Media.Color.FromArgb(0xCC, 0xD1, 0xD5, 0xDB)),
+                Margin = new Thickness(0, 4, 0, 0),
+            };
+
+            _renameInput.KeyDown += (_, e) =>
+            {
+                if (e.Key == Input.Key.Enter)
+                {
+                    CommitSpeakerRename();
+                    e.Handled = true;
+                }
+                else if (e.Key == Input.Key.Escape)
+                {
+                    _renamePopup!.IsOpen = false;
+                    e.Handled = true;
+                }
+            };
+
+            var stack = new StackPanel();
+            stack.Children.Add(_renameInput);
+            stack.Children.Add(_renameHint);
+
+            var panel = new Border
+            {
+                Background = new Media.SolidColorBrush(Media.Color.FromArgb(0xF2, 0x11, 0x18, 0x27)),
+                BorderBrush = new Media.SolidColorBrush(Media.Color.FromArgb(0x99, 0x9C, 0xA3, 0xAF)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 6, 8, 6),
+                Child = stack,
+            };
+
+            _renamePopup = new Primitives.Popup
+            {
+                AllowsTransparency = true,
+                Placement = Primitives.PlacementMode.Bottom,
+                StaysOpen = false,
+                VerticalOffset = 4,
+                Child = panel,
+            };
+        }
+
+        _renamingSpeakerId = speakerId;
+        _renameInput!.Text = _speakerNames.TryGetValue(speakerId, out var existing) ? existing : string.Empty;
+        _renameHint!.Text = $"Enter 保存 · Esc 取消 · 留空恢复 S{speakerId}";
+        _renamePopup.PlacementTarget = anchor;
+        _renamePopup.IsOpen = true;
+        _hideControlTimer.Stop();
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            _renameInput.Focus();
+            _renameInput.SelectAll();
+        }, DispatcherPriority.Input);
+    }
+
+    private void CommitSpeakerRename()
+    {
+        if (_renamePopup == null || _renameInput == null)
+            return;
+
+        var id = _renamingSpeakerId;
+        var name = _renameInput.Text.Trim();
+        if (string.IsNullOrEmpty(name))
+            _speakerNames.Remove(id);
+        else
+            _speakerNames[id] = name;
+
+        _renamePopup.IsOpen = false;
+
+        foreach (var row in _rows)
+        {
+            if (row.Segment.SpeakerId == id)
+                row.Update(row.Segment, _rowStyle, GetSpeakerLabel);
+        }
     }
 
     private void TrimRows()
@@ -674,6 +779,8 @@ public partial class SubtitleWindow : Window
 
         // A hidden window never sees the mouse leave. Without this the toolbar would still be up when it returns.
         _hideControlTimer.Stop();
+        if (_renamePopup != null)
+            _renamePopup.IsOpen = false;
         _isPressed = false;
         SetHovering(false);
     }
@@ -879,23 +986,87 @@ public partial class SubtitleWindow : Window
 
         private static readonly Media.Brush FailedBrush = Frozen(0xFF, 0xFF, 0xB7, 0x4D);
 
+        // Soft distinct palette for S1..S8 on dark subtitle backing
+        private static readonly (byte R, byte G, byte B)[] SpeakerPalette =
+        {
+            (0x64, 0xB5, 0xF6), // S1 soft blue
+            (0xFF, 0xB7, 0x4D), // S2 warm amber
+            (0x81, 0xC7, 0x84), // S3 mint green
+            (0xF0, 0x62, 0x92), // S4 soft pink
+            (0xBA, 0x68, 0xC8), // S5 lavender
+            (0x4D, 0xD0, 0xE1), // S6 cyan
+            (0xFF, 0xD5, 0x4F), // S7 gold
+            (0xBC, 0xAA, 0xA4), // S8 warm taupe
+        };
+
+        private static readonly (Media.Brush Bg, Media.Brush Border, Media.Brush Text)[] SpeakerBrushes =
+            SpeakerPalette.Select(c => (
+                Frozen(0x48, c.R, c.G, c.B),
+                Frozen(0xA6, c.R, c.G, c.B),
+                Frozen(0xFF, c.R, c.G, c.B)
+            )).ToArray();
+
+        private readonly Controls.Button _speakerBadge;
+        private readonly TextBlock _speakerText;
         private readonly TextBlock _original;
         private readonly TextBlock _translated;
+        private string _speakerLabel = string.Empty;
 
         public Border Root { get; }
-        public StackPanel Content { get; }
+        public Grid Content { get; }
         public SubtitleSegment Segment { get; private set; }
 
         // A sentence already in the target language has the same text on both sides.
         private bool IsSameText => Segment.Translated == Segment.Original;
 
-        public string CopyText => string.IsNullOrEmpty(Segment.Translated) || IsSameText
-            ? Segment.Original
-            : $"{Segment.Original}\n{Segment.Translated}";
+        private string SpeakerPrefix => string.IsNullOrEmpty(_speakerLabel) ? string.Empty : $"[{_speakerLabel}] ";
 
-        public SegmentRow(SubtitleSegment segment)
+        public string CopyText => string.IsNullOrEmpty(Segment.Translated) || IsSameText
+            ? SpeakerPrefix + Segment.Original
+            : $"{SpeakerPrefix}{Segment.Original}\n{Segment.Translated}";
+
+        public SegmentRow(SubtitleSegment segment, Action<int, FrameworkElement>? onSpeakerClick = null)
         {
             Segment = segment;
+
+            _speakerText = new TextBlock
+            {
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var badgeTemplate = new ControlTemplate(typeof(Controls.Button));
+            var borderFactory = new FrameworkElementFactory(typeof(Border));
+            borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Controls.Button.BackgroundProperty));
+            borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Controls.Button.BorderBrushProperty));
+            borderFactory.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Controls.Button.BorderThicknessProperty));
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+            borderFactory.SetValue(Border.PaddingProperty, new Thickness(5, 1, 5, 1));
+            var presenterFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+            presenterFactory.SetValue(HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
+            presenterFactory.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+            borderFactory.AppendChild(presenterFactory);
+            badgeTemplate.VisualTree = borderFactory;
+
+            _speakerBadge = new Controls.Button
+            {
+                Template = badgeTemplate,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 1, 6, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Cursor = Input.Cursors.Hand,
+                Focusable = false,
+                ToolTip = "点击修改说话人名称",
+                Content = _speakerText,
+                Visibility = Visibility.Collapsed,
+            };
+            _speakerBadge.Click += (_, e) =>
+            {
+                if (Segment.SpeakerId is { } id)
+                    onSpeakerClick?.Invoke(id, _speakerBadge);
+                e.Handled = true;
+            };
 
             _original = new TextBlock
             {
@@ -910,9 +1081,16 @@ public partial class SubtitleWindow : Window
                 TextAlignment = TextAlignment.Left,
             };
 
-            Content = new StackPanel();
-            Content.Children.Add(_original);
-            Content.Children.Add(_translated);
+            var textStack = new StackPanel();
+            textStack.Children.Add(_original);
+            textStack.Children.Add(_translated);
+            Grid.SetColumn(textStack, 1);
+
+            Content = new Grid();
+            Content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Content.Children.Add(_speakerBadge);
+            Content.Children.Add(textStack);
 
             Root = new Border
             {
@@ -925,9 +1103,25 @@ public partial class SubtitleWindow : Window
             };
         }
 
-        public void Update(SubtitleSegment segment, RowStyle style)
+        public void Update(SubtitleSegment segment, RowStyle style, Func<int, string>? speakerLabelProvider = null)
         {
             Segment = segment;
+            if (segment.SpeakerId is { } id && id > 0)
+            {
+                _speakerLabel = speakerLabelProvider?.Invoke(id) ?? $"S{id}";
+                var palette = SpeakerBrushes[(id - 1) % SpeakerBrushes.Length];
+                _speakerText.Text = _speakerLabel;
+                _speakerText.Foreground = palette.Text;
+                _speakerBadge.Background = palette.Bg;
+                _speakerBadge.BorderBrush = palette.Border;
+                _speakerBadge.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _speakerLabel = string.Empty;
+                _speakerBadge.Visibility = Visibility.Collapsed;
+            }
+
             _original.FontSize = style.OriginalFontSize;
             _original.Foreground = style.Original;
             _original.Visibility = IsSameText ? Visibility.Collapsed : Visibility.Visible;

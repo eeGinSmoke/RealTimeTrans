@@ -440,7 +440,11 @@ public partial class App : System.Windows.Application
                 Config.DeepgramApiKey, Config.DeepgramModel, Config.SourceLangCode),
             SttProviderType.StreamingVosk => new VoskStreamingService(Config.VoskModelPath),
             SttProviderType.StreamingSenseVoice => new SenseVoiceStreamingService(
-                Config.SenseVoiceModel, Config.SourceLangCode),
+                Config.SenseVoiceModel,
+                Config.SourceLangCode,
+                Config.EnableSpeakerDiarization,
+                Config.SpeakerSimilarityThreshold,
+                Config.EnableSpeakerTurnSplit),
             SttProviderType.StreamingDashScope => new DashScopeStreamingService(
                 Config.DashScopeApiKey, Config.DashScopeModel, Config.SourceLangCode, Config.DashScopeEndpoint),
             _ => throw new InvalidOperationException($"Unsupported streaming STT provider: {Config.SttProvider}")
