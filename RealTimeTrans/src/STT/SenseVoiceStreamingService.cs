@@ -26,7 +26,7 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
 
     public const string SegmentationModelFileName = "pyannote_segmentation_3.0.onnx";
     public const long SegmentationModelExpectedBytes = 5_992_913L;
-    private const double MinDiarizeSplitDurationSeconds = 3.5;
+    private const double MinDiarizeSplitDurationSeconds = 4.5;
 
     // Pre-roll captures quiet consonant onsets before Silero VAD crosses its speech threshold.
     private const int PreRollSamples = SampleRate * 350 / 1000; // 350ms
@@ -326,7 +326,7 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         var vadConfig = new VadModelConfig();
         vadConfig.SileroVad.Model = vadPath;
         vadConfig.SileroVad.Threshold = 0.25f;
-        vadConfig.SileroVad.MinSilenceDuration = 0.35f;
+        vadConfig.SileroVad.MinSilenceDuration = 0.45f;
         vadConfig.SileroVad.MinSpeechDuration = 0.12f;
         vadConfig.SileroVad.WindowSize = VadWindowSize;
         vadConfig.SileroVad.MaxSpeechDuration = 15.0f;
@@ -387,8 +387,8 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
                                 // higher distance merges more aggressively (fewer speakers).
                                 diarConfig.Clustering.NumClusters = -1;
                                 diarConfig.Clustering.Threshold = (float)Math.Clamp(1.0 - _speakerSimilarityThreshold, 0.25, 0.80);
-                                diarConfig.MinDurationOn = 0.30f;
-                                diarConfig.MinDurationOff = 0.25f;
+                                diarConfig.MinDurationOn = 0.35f;
+                                diarConfig.MinDurationOff = 0.50f;
                                 _diarizer = new OfflineSpeakerDiarization(diarConfig);
                                 AppLog.Write($"pyannote 3.0 分段切分器已加载 (距离阈值={diarConfig.Clustering.Threshold:0.00})，用时 {diarSw.ElapsedMilliseconds}ms");
                             }
@@ -603,15 +603,18 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
             var (normalized, prepared) = NormalizeAndPadSamples(withPreRoll);
             emittedAny = true;
 
-            // Slow path: only for long utterances (>=3.5s) where two speakers may hand off with no VAD pause.
+            // Slow path: only for long utterances (>=4.5s) where two speakers may hand off with no VAD pause.
+            var hasOverlap = false;
             if (_diarizer != null && _speakerExtractor != null && _speakerTracker != null && durationSeconds >= MinDiarizeSplitDurationSeconds)
             {
-                if (TryProcessMultiSpeakerSegment(normalized, ct))
+                var (handled, overlapDetected) = TryProcessMultiSpeakerSegment(normalized, ct);
+                if (handled)
                     continue;
+                hasOverlap = overlapDetected;
             }
 
-            // Fast path: transcribe and identify the whole segment directly.
-            TranscribeAndEmit(normalized, prepared, durationSeconds, turnLabel: null);
+            // Fast path: transcribe and identify the whole segment directly (with overlap protection when detected).
+            TranscribeAndEmit(normalized, prepared, durationSeconds, turnLabel: hasOverlap ? "重叠保留整句" : null, isOverlapping: hasOverlap);
         }
 
         return emittedAny;
@@ -704,7 +707,7 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         }
     }
 
-    private bool TryProcessMultiSpeakerSegment(float[] normalized, CancellationToken ct)
+    private (bool Handled, bool HasOverlap) TryProcessMultiSpeakerSegment(float[] normalized, CancellationToken ct)
     {
         try
         {
@@ -712,43 +715,49 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
             var rawSegments = _diarizer!.Process(normalized);
             var splitMs = splitSw.ElapsedMilliseconds;
             if (rawSegments == null || rawSegments.Length < 2)
-                return false;
+                return (false, false);
 
             var rawTurns = new List<SpeakerTurnSplitter.RawTurn>(rawSegments.Length);
             foreach (var seg in rawSegments)
                 rawTurns.Add(new SpeakerTurnSplitter.RawTurn(seg.Start, seg.End, seg.Speaker));
 
-            var ranges = SpeakerTurnSplitter.BuildTurnRanges(
+            var analysis = SpeakerTurnSplitter.AnalyzeAndBuildTurnRanges(
                 rawTurns,
                 normalized.Length,
                 SampleRate,
-                minTurnSeconds: 0.65,
-                padSamples: SampleRate * 40 / 1000);
+                minTurnSeconds: SpeakerTurnSplitter.DefaultMinTurnSeconds,
+                padSamples: SampleRate * 80 / 1000);
 
-            if (ranges.Count < 2)
-                return false;
-
-            for (int i = 0; i < ranges.Count && !ct.IsCancellationRequested; i++)
+            if (analysis.HasSignificantOverlap)
             {
-                var range = ranges[i];
+                AppLog.Write($"检测到多人重叠({analysis.OverlapSeconds:0.00}s, 切分分析{splitMs}ms)，保留整句不劈开");
+                return (false, true);
+            }
+
+            if (analysis.Ranges.Count < 2)
+                return (false, false);
+
+            for (int i = 0; i < analysis.Ranges.Count && !ct.IsCancellationRequested; i++)
+            {
+                var range = analysis.Ranges[i];
                 var slice = new float[range.Length];
                 Array.Copy(normalized, range.StartSample, slice, 0, range.Length);
                 var (subNorm, subPad) = NormalizeAndPadSamples(slice);
                 var subDuration = (double)slice.Length / SampleRate;
-                TranscribeAndEmit(subNorm, subPad, subDuration, $"切分={i + 1}/{ranges.Count}({splitMs}ms)");
+                TranscribeAndEmit(subNorm, subPad, subDuration, $"切分={i + 1}/{analysis.Ranges.Count}({splitMs}ms)", isOverlapping: false);
             }
 
-            return true;
+            return (true, false);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"pyannote split failed, falling back to fast path: {ex.Message}");
             AppLog.Write($"长段换人切分异常，已回退整句识别: {ex.Message}");
-            return false;
+            return (false, false);
         }
     }
 
-    private void TranscribeAndEmit(float[] normalized, float[] prepared, double durationSeconds, string? turnLabel)
+    private void TranscribeAndEmit(float[] normalized, float[] prepared, double durationSeconds, string? turnLabel, bool isOverlapping)
     {
         var sw = Stopwatch.StartNew();
         using var stream = _recognizer!.CreateStream();
@@ -761,23 +770,25 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
             return;
 
         var asrMs = sw.ElapsedMilliseconds;
-        int? speakerId = null;
+        SpeakerAssignment? assignment = null;
         long spkMs = 0;
 
         if (_speakerExtractor != null && _speakerTracker != null)
         {
             var spkSw = Stopwatch.StartNew();
-            speakerId = IdentifySpeaker(normalized, durationSeconds);
+            assignment = IdentifySpeaker(normalized, durationSeconds, isOverlapping);
             spkMs = spkSw.ElapsedMilliseconds;
         }
 
-        var spkInfo = speakerId.HasValue ? $" 说话人=S{speakerId.Value}({spkMs}ms)" : string.Empty;
+        var spkInfo = assignment?.SpeakerId is { } sid
+            ? $" 说话人=S{sid}({assignment.Value.Note},sim={assignment.Value.BestSimilarity:0.00},{spkMs}ms)"
+            : string.Empty;
         var turnInfo = turnLabel != null ? $" {turnLabel}" : string.Empty;
         AppLog.Write($"SenseVoice 识别完成: 音频={(int)(durationSeconds * 1000)}ms 用时={asrMs}ms{spkInfo}{turnInfo} 字数={cleaned.Length}");
-        ResultReceived?.Invoke(new SttResult(cleaned, IsFinal: true, SpeakerId: speakerId));
+        ResultReceived?.Invoke(new SttResult(cleaned, IsFinal: true, SpeakerId: assignment?.SpeakerId));
     }
 
-    private int? IdentifySpeaker(float[] normalizedSamples, double durationSeconds)
+    private SpeakerAssignment? IdentifySpeaker(float[] normalizedSamples, double durationSeconds, bool isOverlapping)
     {
         try
         {
@@ -788,7 +799,7 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
                 return null;
 
             var embedding = _speakerExtractor.Compute(spkStream);
-            return _speakerTracker!.Assign(embedding, durationSeconds);
+            return _speakerTracker!.AssignDetailed(embedding, durationSeconds, isOverlapping);
         }
         catch (Exception ex)
         {

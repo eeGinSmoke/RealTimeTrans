@@ -650,16 +650,16 @@
                                                 <TextBlock Style="{StaticResource SliderLabel}" Text="声纹相似度阈值"/>
                                                 <Slider x:Name="SliderSpeakerThreshold" Grid.Column="1"
                                                         Minimum="0.30" Maximum="0.80" TickFrequency="0.02" IsSnapToTickEnabled="True"
-                                                        Value="0.50" ValueChanged="SpeakerThresholdSliderChanged"/>
-                                                <TextBlock x:Name="LblSpeakerThreshold" Grid.Column="2" Style="{StaticResource SliderValue}" Text="0.50"/>
+                                                        Value="0.44" ValueChanged="SpeakerThresholdSliderChanged"/>
+                                                <TextBlock x:Name="LblSpeakerThreshold" Grid.Column="2" Style="{StaticResource SliderValue}" Text="0.44"/>
                                             </Grid>
                                             <TextBlock Style="{StaticResource FootNote}"
-                                                       Text="数值越高越容易拆分出新说话人（默认 0.50）：干净采访建议 0.50~0.56，背景吵闹/CS 直播可调到 0.42~0.48。"/>
+                                                       Text="数值越高越容易拆分出新说话人（默认 0.44，已开启待确认防裂变 + 叠音保护 + 自动合并）：干净采访可调 0.48~0.54，吵闹 CS 直播建议 0.38~0.44。"/>
 
                                             <CheckBox x:Name="ChkEnableSpeakerTurnSplit" Margin="0,12,0,4"
-                                                      Content="进阶：长段内无停顿换人自动切分（pyannote 3.0，≥3.5 秒触发）"/>
+                                                      Content="进阶：长段内无停顿换人自动切分（pyannote 3.0，≥4.5 秒触发）"/>
                                             <TextBlock Style="{StaticResource FootNote}" Margin="0,0,0,8"
-                                                       Text="短句零额外延迟；遇到超过 3.5 秒且无明显停顿的长段（如 CS 双人抢话、脱口秀接梗），自动检测换人点并拆成多条独立字幕。"/>
+                                                       Text="短句零额外延迟；遇到超过 4.5 秒的干净交替发言才拆分成多条字幕，检测到多人同时叠音抢话时自动保留整句不劈开。"/>
 
                                             <Border Style="{StaticResource StatusPanel}">
                                                 <StackPanel>

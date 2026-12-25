@@ -3,6 +3,7 @@ namespace RealTimeTrans.STT;
 /// <summary>
 /// Pure helper that turns raw speaker-diarization segments (e.g. from pyannote 3.0)
 /// into clean, non-fragmented turn ranges for slicing long audio chunks.
+/// Intentionally conservative: overlapping crosstalk is kept intact so sentences are never chopped mid-meaning.
 /// </summary>
 public static class SpeakerTurnSplitter
 {
@@ -13,22 +14,86 @@ public static class SpeakerTurnSplitter
         public int Length => EndSample - StartSample;
     }
 
+    public readonly record struct SplitResult(List<SampleRange> Ranges, bool HasSignificantOverlap, double OverlapSeconds);
+
+    public const double DefaultMinTurnSeconds = 1.50;
+    public const double DefaultMaxOverlapRatio = 0.08;
+    public const double DefaultMaxOverlapSeconds = 0.35;
+
     /// <summary>
-    /// Cleans, merges adjacent same-speaker turns, and absorbs tiny fragments below <paramref name="minTurnSeconds"/>.
-    /// Returns at least 2 ranges only when a genuine mid-segment speaker switch exists; otherwise returns an empty list
-    /// so the caller keeps the whole segment intact without unnecessary slicing.
+    /// Computes how many seconds of the audio have >= 2 distinct local speakers talking simultaneously.
     /// </summary>
-    public static List<SampleRange> BuildTurnRanges(
+    public static double ComputeOverlapSeconds(IReadOnlyList<RawTurn> rawTurns, double totalDuration)
+    {
+        if (rawTurns.Count < 2 || totalDuration <= 0)
+            return 0.0;
+
+        var events = new List<(double Time, int Delta, int Speaker)>(rawTurns.Count * 2);
+        foreach (var t in rawTurns)
+        {
+            var s = Math.Clamp(t.StartSeconds, 0.0, totalDuration);
+            var e = Math.Clamp(t.EndSeconds, 0.0, totalDuration);
+            if (e <= s) continue;
+            events.Add((s, 1, t.LocalSpeaker));
+            events.Add((e, -1, t.LocalSpeaker));
+        }
+
+        if (events.Count < 4)
+            return 0.0;
+
+        events.Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : a.Delta.CompareTo(b.Delta));
+
+        var activeCounts = new Dictionary<int, int>();
+        double overlap = 0.0;
+        double prevTime = events[0].Time;
+
+        foreach (var (time, delta, speaker) in events)
+        {
+            if (time > prevTime && activeCounts.Count >= 2)
+                overlap += time - prevTime;
+
+            if (delta > 0)
+            {
+                activeCounts[speaker] = activeCounts.GetValueOrDefault(speaker) + 1;
+            }
+            else if (activeCounts.TryGetValue(speaker, out var c))
+            {
+                if (c <= 1) activeCounts.Remove(speaker);
+                else activeCounts[speaker] = c - 1;
+            }
+
+            prevTime = time;
+        }
+
+        return overlap;
+    }
+
+    /// <summary>
+    /// Evaluates whether a chunk contains overlapping speech or a clean, long-enough speaker turn switch.
+    /// Returns an empty <see cref="SplitResult.Ranges"/> when overlap is detected or turns are too short,
+    /// telling the caller to preserve the entire sentence intact.
+    /// </summary>
+    public static SplitResult AnalyzeAndBuildTurnRanges(
         IReadOnlyList<RawTurn> rawTurns,
         int totalSamples,
         int sampleRate,
-        double minTurnSeconds = 0.65,
-        int padSamples = 0)
+        double minTurnSeconds = DefaultMinTurnSeconds,
+        int padSamples = 0,
+        double maxOverlapRatio = DefaultMaxOverlapRatio,
+        double maxOverlapSeconds = DefaultMaxOverlapSeconds)
     {
         if (rawTurns.Count < 2 || totalSamples <= 0 || sampleRate <= 0)
-            return new List<SampleRange>();
+            return new SplitResult(new List<SampleRange>(), HasSignificantOverlap: false, OverlapSeconds: 0.0);
 
         var totalDuration = (double)totalSamples / sampleRate;
+        var overlapSeconds = ComputeOverlapSeconds(rawTurns, totalDuration);
+        var hasOverlap = overlapSeconds >= maxOverlapSeconds ||
+                         (totalDuration > 0 && overlapSeconds / totalDuration > maxOverlapRatio);
+
+        // Never slice mid-sentence during overlapping crosstalk.
+        if (hasOverlap)
+            return new SplitResult(new List<SampleRange>(), HasSignificantOverlap: true, OverlapSeconds: overlapSeconds);
+
         var turns = rawTurns
             .Select(t => new RawTurn(
                 Math.Clamp(t.StartSeconds, 0.0, totalDuration),
@@ -40,7 +105,7 @@ public static class SpeakerTurnSplitter
 
         turns = MergeConsecutiveSameSpeaker(turns);
         if (turns.Count < 2)
-            return new List<SampleRange>();
+            return new SplitResult(new List<SampleRange>(), HasSignificantOverlap: false, OverlapSeconds: overlapSeconds);
 
         // Absorb micro-fragments into the neighbor with the smaller gap so words are never chopped into tiny blips.
         var changed = true;
@@ -88,9 +153,9 @@ public static class SpeakerTurnSplitter
 
         // Verify we genuinely have >= 2 distinct speaker turns left.
         if (turns.Count < 2 || turns.Select(t => t.LocalSpeaker).Distinct().Count() < 2)
-            return new List<SampleRange>();
+            return new SplitResult(new List<SampleRange>(), HasSignificantOverlap: false, OverlapSeconds: overlapSeconds);
 
-        // Split midpoint of gaps so nothing spoken in the boundary transition is lost.
+        // Split midpoint of gaps using shared integer sample boundaries so slices align cleanly.
         var boundaries = new int[turns.Count + 1];
         boundaries[0] = 0;
         boundaries[turns.Count] = totalSamples;
@@ -110,8 +175,17 @@ public static class SpeakerTurnSplitter
                 ranges.Add(new SampleRange(start, end, turns[i].LocalSpeaker));
         }
 
-        return ranges.Count >= 2 ? ranges : new List<SampleRange>();
+        var validRanges = ranges.Count >= 2 ? ranges : new List<SampleRange>();
+        return new SplitResult(validRanges, HasSignificantOverlap: false, OverlapSeconds: overlapSeconds);
     }
+
+    public static List<SampleRange> BuildTurnRanges(
+        IReadOnlyList<RawTurn> rawTurns,
+        int totalSamples,
+        int sampleRate,
+        double minTurnSeconds = DefaultMinTurnSeconds,
+        int padSamples = 0) =>
+        AnalyzeAndBuildTurnRanges(rawTurns, totalSamples, sampleRate, minTurnSeconds, padSamples).Ranges;
 
     private static List<RawTurn> MergeConsecutiveSameSpeaker(List<RawTurn> input)
     {

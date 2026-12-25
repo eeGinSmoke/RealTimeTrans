@@ -76,10 +76,14 @@ public class TranslationPipeline : IDisposable
     /// <summary>Streaming results are ignored for this long after connecting.</summary>
     public TimeSpan StreamingWarmup { get; set; } = TimeSpan.Zero;
 
+    /// <summary>Include the previous source sentence as read-only context for translation continuity.</summary>
+    public bool UsePreviousLineContext { get; set; } = true;
+
     public TimeSpan TranslationTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     private volatile bool _isPaused;
     private string _lastTranslatedText = string.Empty;
+    private string _previousSourceContext = string.Empty;
     private readonly object _dedupeLock = new();
     private readonly bool _isStreaming;
     private DateTime _streamStartTime;
@@ -525,9 +529,17 @@ public class TranslationPipeline : IDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
             timeout.CancelAfter(TranslationTimeout);
 
+            string? previousLine;
+            lock (_dedupeLock)
+            {
+                previousLine = _previousSourceContext;
+                _previousSourceContext = segment.Original;
+            }
+            var effectiveContext = BuildEffectiveContext(TranslationContext, UsePreviousLineContext ? previousLine : null);
+
             long lastPartialTick = 0;
             var translated = await _translatorService.TranslateAsync(
-                segment.Original, SourceLang, TargetLang, TranslationContext, timeout.Token,
+                segment.Original, SourceLang, TargetLang, effectiveContext, timeout.Token,
                 partial =>
                 {
                     var now = Environment.TickCount64;
@@ -572,6 +584,24 @@ public class TranslationPipeline : IDisposable
         DiagnosticWritten?.Invoke($"翻译失败: {error}");
         if (!_stopped)
             SegmentChanged?.Invoke(segment with { State = SegmentState.Failed, Error = error });
+    }
+
+    internal static string? BuildEffectiveContext(string? baseContext, string? previousSourceLine)
+    {
+        const int maxPrevChars = 160;
+        var cleanBase = string.IsNullOrWhiteSpace(baseContext) ? null : baseContext.Trim();
+        var cleanPrev = string.IsNullOrWhiteSpace(previousSourceLine)
+            ? null
+            : previousSourceLine.Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+        if (cleanPrev == null)
+            return cleanBase;
+
+        if (cleanPrev.Length > maxPrevChars)
+            cleanPrev = cleanPrev[^maxPrevChars..].TrimStart();
+
+        var prevHint = $"Previous utterance for context only (do NOT translate it): \"{cleanPrev}\"";
+        return cleanBase == null ? prevHint : $"{cleanBase} {prevHint}";
     }
 
     // --- Batch mode STT+translate loop ---

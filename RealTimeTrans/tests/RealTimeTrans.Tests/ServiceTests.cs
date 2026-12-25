@@ -103,19 +103,29 @@ public class LlmTranslatorTests
     [Fact]
     public void OnlineSpeakerTracker_ClustersDistinctSpeakersAndGuardsShortBlips()
     {
-        var tracker = new OnlineSpeakerTracker(similarityThreshold: 0.55, maxSpeakers: 3, minEnrollDurationSeconds: 0.6);
+        var tracker = new OnlineSpeakerTracker(similarityThreshold: 0.55, maxSpeakers: 3, minEnrollDurationSeconds: 1.0);
 
         // Zero/invalid vectors are ignored
-        Assert.Null(tracker.Assign(new float[] { 0f, 0f, 0f }, 1.2));
+        Assert.Null(tracker.Assign(new float[] { 0f, 0f, 0f }, 1.5));
 
         // First very short utterance does not enroll S1
         Assert.Null(tracker.Assign(new float[] { 1f, 0f, 0f }, 0.3));
         Assert.Equal(0, tracker.SpeakerCount);
 
-        // Normal utterances enroll S1 and S2
+        // Normal utterance enrolls S1
         Assert.Equal(1, tracker.Assign(new float[] { 1f, 0.05f, 0f }, 1.5));
         Assert.Equal(1, tracker.Assign(new float[] { 0.98f, 0.12f, 0f }, 1.2));
-        Assert.Equal(2, tracker.Assign(new float[] { 0f, 1f, 0.05f }, 1.4));
+
+        // Single outlier (e.g. shout/laugh) stays pending and does NOT spawn a ghost S2
+        Assert.Equal(1, tracker.Assign(new float[] { 0f, 1f, 0.05f }, 1.4));
+        Assert.Equal(1, tracker.SpeakerCount);
+
+        // Overlapping speech never creates a new speaker
+        Assert.Equal(1, tracker.Assign(new float[] { 0f, 1f, 0.05f }, 1.4, isOverlapping: true));
+        Assert.Equal(1, tracker.SpeakerCount);
+
+        // Second consistent occurrence confirms and enrolls S2!
+        Assert.Equal(2, tracker.Assign(new float[] { 0.02f, 0.99f, 0.04f }, 1.4));
         Assert.Equal(2, tracker.SpeakerCount);
 
         // Short filler with orthogonal vector does not mint S3
@@ -123,11 +133,15 @@ public class LlmTranslatorTests
         Assert.NotNull(shortId);
         Assert.Equal(2, tracker.SpeakerCount);
 
-        // Long distinct speaker enrolls S3; 4th speaker clamps to closest existing (no S4)
-        Assert.Equal(3, tracker.Assign(new float[] { 0f, 0f, 1f }, 1.1));
+        // Distinct S3 requires two consistent occurrences too
+        Assert.Equal(2, tracker.Assign(new float[] { 0f, 0f, 1f }, 1.2));
+        Assert.Equal(2, tracker.SpeakerCount);
+        Assert.Equal(3, tracker.Assign(new float[] { 0f, 0.02f, 0.99f }, 1.2));
         Assert.Equal(3, tracker.SpeakerCount);
-        var fourth = tracker.Assign(new float[] { -1f, 0.05f, 0f }, 1.5);
-        Assert.InRange(fourth!.Value, 1, 3);
+
+        // 4th speaker at cap never creates S4
+        Assert.InRange(tracker.Assign(new float[] { -1f, 0.05f, 0f }, 1.5)!.Value, 1, 3);
+        Assert.InRange(tracker.Assign(new float[] { -0.99f, 0.04f, 0f }, 1.5)!.Value, 1, 3);
         Assert.Equal(3, tracker.SpeakerCount);
 
         tracker.Reset();
@@ -135,10 +149,21 @@ public class LlmTranslatorTests
     }
 
     [Fact]
-    public void SpeakerTurnSplitter_MergesSameSpeakerAndDropsMicroFragments()
+    public void SpeakerTurnSplitter_KeepsOverlappingSpeechIntactAndSplitsCleanTurns()
     {
         const int sr = 16000;
         const int totalSamples = sr * 8; // 8s audio
+
+        // Overlapping crosstalk -> must NOT slice mid-sentence
+        var overlap = SpeakerTurnSplitter.AnalyzeAndBuildTurnRanges(
+            new[]
+            {
+                new SpeakerTurnSplitter.RawTurn(0.0, 5.0, 0),
+                new SpeakerTurnSplitter.RawTurn(2.5, 6.0, 1), // 2.5s overlap!
+            },
+            totalSamples, sr);
+        Assert.True(overlap.HasSignificantOverlap);
+        Assert.Empty(overlap.Ranges);
 
         // Only one distinct speaker -> empty (keep intact)
         var single = SpeakerTurnSplitter.BuildTurnRanges(
@@ -159,13 +184,25 @@ public class LlmTranslatorTests
                 new SpeakerTurnSplitter.RawTurn(4.06, 4.20, 0), // absorbed -> merges with turn 0
                 new SpeakerTurnSplitter.RawTurn(4.40, 7.9, 1),
             },
-            totalSamples, sr, minTurnSeconds: 0.65);
+            totalSamples, sr, minTurnSeconds: 1.5);
 
         Assert.Equal(2, split.Count);
         Assert.Equal(0, split[0].StartSample);
         Assert.Equal(totalSamples, split[1].EndSample);
         Assert.Equal(split[0].EndSample, split[1].StartSample);
         Assert.NotEqual(split[0].LocalSpeaker, split[1].LocalSpeaker);
+    }
+
+    [Fact]
+    public void BuildEffectiveContext_AppendsPreviousLineCleanly()
+    {
+        var combined = RealTimeTrans.Pipeline.TranslationPipeline.BuildEffectiveContext(
+            "CS2 commentary.",
+            "He is holding banana\nwith an AWP");
+        Assert.Contains("CS2 commentary.", combined);
+        Assert.Contains("Previous utterance for context only (do NOT translate it): \"He is holding banana with an AWP\"", combined);
+
+        Assert.Null(RealTimeTrans.Pipeline.TranslationPipeline.BuildEffectiveContext(null, null));
     }
 }
 

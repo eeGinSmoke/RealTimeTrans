@@ -23,7 +23,7 @@ public class AppConfig
     public bool EnableSpeakerDiarization { get; set; } = false;
     public bool EnableSpeakerTurnSplit { get; set; } = false;
     public bool EnableInterimPreview { get; set; } = true;
-    public double SpeakerSimilarityThreshold { get; set; } = 0.50;
+    public double SpeakerSimilarityThreshold { get; set; } = 0.44;
 
     public string DeepgramApiKey { get; set; } = string.Empty;
     public string DeepgramModel { get; set; } = "nova-2";
