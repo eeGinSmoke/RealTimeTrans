@@ -28,6 +28,12 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
     public const long SegmentationModelExpectedBytes = 5_992_913L;
     private const double MinDiarizeSplitDurationSeconds = 3.5;
 
+    // Pre-roll captures quiet consonant onsets before Silero VAD crosses its speech threshold.
+    private const int PreRollSamples = SampleRate * 350 / 1000; // 350ms
+    private const int HistoryCapacitySamples = SampleRate * 20; // 20s (~1.28 MB)
+    private const int MinInterimIntervalSamples = SampleRate * 800 / 1000; // 0.8s
+    private const int MaxInterimBufferSamples = SampleRate * 15; // 15s
+
     public sealed record ModelSpec(
         string Key,
         string DisplayName,
@@ -56,6 +62,7 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
     private readonly bool _enableSpeakerDiarization;
     private readonly double _speakerSimilarityThreshold;
     private readonly bool _enableSpeakerTurnSplit;
+    private readonly bool _enableInterimPreview;
     private VoiceActivityDetector? _vad;
     private OfflineRecognizer? _recognizer;
     private SpeakerEmbeddingExtractor? _speakerExtractor;
@@ -74,13 +81,15 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         string language = "auto",
         bool enableSpeakerDiarization = false,
         double speakerSimilarityThreshold = OnlineSpeakerTracker.DefaultSimilarityThreshold,
-        bool enableSpeakerTurnSplit = false)
+        bool enableSpeakerTurnSplit = false,
+        bool enableInterimPreview = true)
     {
         _variant = NormalizeVariant(variant);
         _language = MapSenseVoiceLanguage(language);
         _enableSpeakerDiarization = enableSpeakerDiarization;
         _speakerSimilarityThreshold = speakerSimilarityThreshold;
         _enableSpeakerTurnSplit = enableSpeakerTurnSplit;
+        _enableInterimPreview = enableInterimPreview;
     }
 
     public static ModelSpec GetModelSpec(string? variant)
@@ -316,9 +325,9 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
 
         var vadConfig = new VadModelConfig();
         vadConfig.SileroVad.Model = vadPath;
-        vadConfig.SileroVad.Threshold = 0.30f;
+        vadConfig.SileroVad.Threshold = 0.25f;
         vadConfig.SileroVad.MinSilenceDuration = 0.35f;
-        vadConfig.SileroVad.MinSpeechDuration = 0.20f;
+        vadConfig.SileroVad.MinSpeechDuration = 0.12f;
         vadConfig.SileroVad.WindowSize = VadWindowSize;
         vadConfig.SileroVad.MaxSpeechDuration = 15.0f;
         vadConfig.SampleRate = SampleRate;
@@ -440,11 +449,25 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
     }
 
     private float _agcGain = 1.0f;
+    private readonly AudioHistoryRingBuffer _history = new(HistoryCapacitySamples);
+    private long _lastEmittedEndSample;
+    private readonly List<float> _activeSpeechBuffer = new(SampleRate * 4);
+    private bool _wasSpeechDetected;
+    private int _samplesSinceLastInterim;
+    private int _nextInterimThresholdSamples = MinInterimIntervalSamples;
+    private string _lastInterimText = string.Empty;
 
     private async Task ProcessAudioLoopAsync(CancellationToken ct)
     {
         var pending = new List<float>(VadWindowSize * 4);
         var window = new float[VadWindowSize];
+        _history.Reset();
+        _lastEmittedEndSample = 0;
+        _activeSpeechBuffer.Clear();
+        _wasSpeechDetected = false;
+        _samplesSinceLastInterim = 0;
+        _nextInterimThresholdSamples = MinInterimIntervalSamples;
+        _lastInterimText = string.Empty;
 
         try
         {
@@ -458,8 +481,18 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
                     pending.CopyTo(0, window, 0, VadWindowSize);
                     pending.RemoveRange(0, VadWindowSize);
 
+                    _history.Append(window);
                     _vad!.AcceptWaveform(window);
-                    DrainSegments(ct);
+                    var emittedFinal = DrainSegments(ct);
+
+                    if (emittedFinal)
+                    {
+                        ResetInterimState();
+                    }
+                    else if (_enableInterimPreview)
+                    {
+                        UpdateInterimPreview(window);
+                    }
                 }
             }
         }
@@ -471,8 +504,89 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
         }
     }
 
-    private void DrainSegments(CancellationToken ct)
+    private void ResetInterimState()
     {
+        _activeSpeechBuffer.Clear();
+        _wasSpeechDetected = false;
+        _samplesSinceLastInterim = 0;
+        _lastInterimText = string.Empty;
+    }
+
+    private void UpdateInterimPreview(float[] window)
+    {
+        var speaking = _vad!.IsSpeechDetected();
+        if (!speaking)
+        {
+            if (_wasSpeechDetected)
+                ResetInterimState();
+            return;
+        }
+
+        if (!_wasSpeechDetected)
+        {
+            _wasSpeechDetected = true;
+            _samplesSinceLastInterim = 0;
+            _lastInterimText = string.Empty;
+            _activeSpeechBuffer.Clear();
+
+            // Seed with recent audio so the live preview also catches the opening syllable.
+            var seed = _history.CopyTail(PreRollSamples + VadWindowSize * 4);
+            if (seed.Length > 0)
+                _activeSpeechBuffer.AddRange(seed);
+        }
+        else
+        {
+            if (_activeSpeechBuffer.Count + window.Length > MaxInterimBufferSamples)
+            {
+                var overflow = _activeSpeechBuffer.Count + window.Length - MaxInterimBufferSamples;
+                _activeSpeechBuffer.RemoveRange(0, overflow);
+            }
+            _activeSpeechBuffer.AddRange(window);
+        }
+
+        _samplesSinceLastInterim += window.Length;
+        if (_samplesSinceLastInterim < _nextInterimThresholdSamples || _activeSpeechBuffer.Count < SampleRate / 2)
+            return;
+
+        _samplesSinceLastInterim = 0;
+        EmitInterimPreview();
+    }
+
+    private void EmitInterimPreview()
+    {
+        try
+        {
+            var raw = _activeSpeechBuffer.ToArray();
+            var (_, prepared) = NormalizeAndPadSamples(raw);
+
+            var sw = Stopwatch.StartNew();
+            using var stream = _recognizer!.CreateStream();
+            stream.AcceptWaveform(SampleRate, prepared);
+            _recognizer.Decode(stream);
+
+            var cleaned = CleanSenseVoiceText(stream.Result.Text);
+            var elapsedMs = sw.ElapsedMilliseconds;
+
+            // Adaptive throttle: keep CPU comfortable and never let preview decoding block final segments.
+            var adaptiveSamples = (int)(elapsedMs * 3 * SampleRate / 1000);
+            _nextInterimThresholdSamples = Math.Max(MinInterimIntervalSamples, adaptiveSamples);
+
+            if (!string.IsNullOrWhiteSpace(cleaned) && cleaned != _lastInterimText)
+            {
+                _lastInterimText = cleaned;
+                ResultReceived?.Invoke(new SttResult(cleaned, IsFinal: false));
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Interim preview decode failed: {ex.Message}");
+        }
+    }
+
+    private bool DrainSegments(CancellationToken ct)
+    {
+        var emittedAny = false;
+
         while (!ct.IsCancellationRequested && _vad != null && !_vad.IsEmpty())
         {
             var segment = _vad.Front();
@@ -482,8 +596,12 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
             if (samples == null || samples.Length < SampleRate / 5) // skip <200ms blips
                 continue;
 
-            var durationSeconds = (double)samples.Length / SampleRate;
-            var (normalized, prepared) = NormalizeAndPadSamples(samples);
+            var withPreRoll = PrependPreRoll(samples, segment.Start);
+            _lastEmittedEndSample = Math.Max(_lastEmittedEndSample, segment.Start + samples.Length);
+
+            var durationSeconds = (double)withPreRoll.Length / SampleRate;
+            var (normalized, prepared) = NormalizeAndPadSamples(withPreRoll);
+            emittedAny = true;
 
             // Slow path: only for long utterances (>=3.5s) where two speakers may hand off with no VAD pause.
             if (_diarizer != null && _speakerExtractor != null && _speakerTracker != null && durationSeconds >= MinDiarizeSplitDurationSeconds)
@@ -494,6 +612,95 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
 
             // Fast path: transcribe and identify the whole segment directly.
             TranscribeAndEmit(normalized, prepared, durationSeconds, turnLabel: null);
+        }
+
+        return emittedAny;
+    }
+
+    private float[] PrependPreRoll(float[] samples, long segmentStartSample)
+    {
+        if (segmentStartSample <= 0)
+            return samples;
+
+        var preRollStart = Math.Max(_lastEmittedEndSample, segmentStartSample - PreRollSamples);
+        var preRoll = _history.CopySlice(preRollStart, segmentStartSample);
+        if (preRoll == null || preRoll.Length == 0)
+            return samples;
+
+        var combined = new float[preRoll.Length + samples.Length];
+        Array.Copy(preRoll, 0, combined, 0, preRoll.Length);
+        Array.Copy(samples, 0, combined, preRoll.Length, samples.Length);
+        return combined;
+    }
+
+    private sealed class AudioHistoryRingBuffer
+    {
+        private readonly float[] _buffer;
+        private int _writePos;
+        public long TotalWritten { get; private set; }
+
+        public AudioHistoryRingBuffer(int capacity)
+        {
+            _buffer = new float[capacity];
+        }
+
+        public void Reset()
+        {
+            _writePos = 0;
+            TotalWritten = 0;
+            Array.Clear(_buffer, 0, _buffer.Length);
+        }
+
+        public void Append(float[] samples)
+        {
+            var remaining = samples.Length;
+            var srcOffset = 0;
+            while (remaining > 0)
+            {
+                var toCopy = Math.Min(remaining, _buffer.Length - _writePos);
+                Array.Copy(samples, srcOffset, _buffer, _writePos, toCopy);
+                _writePos = (_writePos + toCopy) % _buffer.Length;
+                srcOffset += toCopy;
+                remaining -= toCopy;
+                TotalWritten += toCopy;
+            }
+        }
+
+        public float[] CopyTail(int maxCount)
+        {
+            var count = (int)Math.Min(Math.Min(maxCount, _buffer.Length), TotalWritten);
+            if (count <= 0)
+                return Array.Empty<float>();
+
+            var result = new float[count];
+            var start = (_writePos - count + _buffer.Length) % _buffer.Length;
+            var firstPart = Math.Min(count, _buffer.Length - start);
+            Array.Copy(_buffer, start, result, 0, firstPart);
+            if (firstPart < count)
+                Array.Copy(_buffer, 0, result, firstPart, count - firstPart);
+            return result;
+        }
+
+        public float[]? CopySlice(long startSample, long endSample)
+        {
+            if (endSample <= startSample || endSample > TotalWritten)
+                return null;
+
+            var earliestAvailable = Math.Max(0, TotalWritten - _buffer.Length);
+            if (startSample < earliestAvailable)
+                return null;
+
+            var count = (int)(endSample - startSample);
+            var distFromEnd = (int)(TotalWritten - startSample);
+            var start = (_writePos - distFromEnd + _buffer.Length) % _buffer.Length;
+            if (start < 0) start += _buffer.Length;
+
+            var result = new float[count];
+            var firstPart = Math.Min(count, _buffer.Length - start);
+            Array.Copy(_buffer, start, result, 0, firstPart);
+            if (firstPart < count)
+                Array.Copy(_buffer, 0, result, firstPart, count - firstPart);
+            return result;
         }
     }
 
@@ -605,8 +812,8 @@ public sealed partial class SenseVoiceStreamingService : IStreamingSttService
 
         // Ignore pure background noise floor below 0.004
         float targetGain = peak > 0.004f ? Math.Clamp(0.45f / peak, 1.0f, 8.0f) : 1.0f;
-        // Fast attack when volume jumps up, slower release when volume drops
-        float alpha = targetGain < gain ? 0.5f : 0.15f;
+        // Fast attack both ways so quiet sentence openings wake up immediately after silence.
+        float alpha = targetGain < gain ? 0.5f : 0.40f;
         gain += (targetGain - gain) * alpha;
 
         if (gain > 1.02f)

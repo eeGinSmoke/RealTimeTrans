@@ -161,6 +161,7 @@ public partial class SettingsWindow : Window
 
         ChkEnableSpeakerDiarization.IsChecked = config.EnableSpeakerDiarization;
         ChkEnableSpeakerTurnSplit.IsChecked = config.EnableSpeakerTurnSplit;
+        ChkEnableInterimPreview.IsChecked = config.EnableInterimPreview;
         var spkThreshold = Math.Clamp(config.SpeakerSimilarityThreshold, 0.30, 0.80);
         SliderSpeakerThreshold.Value = spkThreshold;
         LblSpeakerThreshold.Text = spkThreshold.ToString("0.00");
@@ -1077,7 +1078,8 @@ public partial class SettingsWindow : Window
                     GetSelectedSourceLangCode(),
                     ChkEnableSpeakerDiarization.IsChecked == true,
                     SliderSpeakerThreshold.Value,
-                    ChkEnableSpeakerTurnSplit.IsChecked == true);
+                    ChkEnableSpeakerTurnSplit.IsChecked == true,
+                    ChkEnableInterimPreview.IsChecked == true);
                 await svc.StartAsync(cts.Token);
                 sttOk = true;
                 await svc.StopAsync();
@@ -1197,6 +1199,7 @@ public partial class SettingsWindow : Window
         result.SenseVoiceModel = GetSelectedSenseVoiceModel();
         result.EnableSpeakerDiarization = ChkEnableSpeakerDiarization.IsChecked == true;
         result.EnableSpeakerTurnSplit = ChkEnableSpeakerTurnSplit.IsChecked == true;
+        result.EnableInterimPreview = ChkEnableInterimPreview.IsChecked == true;
         result.SpeakerSimilarityThreshold = Math.Round(SliderSpeakerThreshold.Value, 2);
         result.DashScopeApiKey = TxtDashScopeApiKey.Password.Trim();
         result.DashScopeModel = GetSelectedDashScopeModel();

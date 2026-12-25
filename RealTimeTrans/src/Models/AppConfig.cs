@@ -22,6 +22,7 @@ public class AppConfig
     public string SenseVoiceModel { get; set; } = "int8";
     public bool EnableSpeakerDiarization { get; set; } = false;
     public bool EnableSpeakerTurnSplit { get; set; } = false;
+    public bool EnableInterimPreview { get; set; } = true;
     public double SpeakerSimilarityThreshold { get; set; } = 0.50;
 
     public string DeepgramApiKey { get; set; } = string.Empty;

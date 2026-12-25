@@ -613,7 +613,12 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <TextBlock x:Name="TxtSenseVoicePath" Style="{StaticResource FootNote}" Margin="0,0,0,12"/>
+                                    <TextBlock x:Name="TxtSenseVoicePath" Style="{StaticResource FootNote}" Margin="0,0,0,10"/>
+
+                                    <CheckBox x:Name="ChkEnableInterimPreview" Margin="0,0,0,4"
+                                              Content="启用伪流式实时草稿预览（说话中约每 0.8 秒先出灰字）"/>
+                                    <TextBlock Style="{StaticResource FootNote}" Margin="0,0,0,12"
+                                               Text="已内置 350ms Pre-Roll 前导预缓冲防吞句首；开启草稿预览后，长句说话期间会先显示斜体灰字原文，说完自动替换为正式字幕与译文（自适应限频，静音期 0% 额外占用）。"/>
 
                                     <!-- Speaker diarization (MVP: CAM++ online clustering) -->
                                     <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">

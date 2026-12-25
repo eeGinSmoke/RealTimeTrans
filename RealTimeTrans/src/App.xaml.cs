@@ -444,7 +444,8 @@ public partial class App : System.Windows.Application
                 Config.SourceLangCode,
                 Config.EnableSpeakerDiarization,
                 Config.SpeakerSimilarityThreshold,
-                Config.EnableSpeakerTurnSplit),
+                Config.EnableSpeakerTurnSplit,
+                Config.EnableInterimPreview),
             SttProviderType.StreamingDashScope => new DashScopeStreamingService(
                 Config.DashScopeApiKey, Config.DashScopeModel, Config.SourceLangCode, Config.DashScopeEndpoint),
             _ => throw new InvalidOperationException($"Unsupported streaming STT provider: {Config.SttProvider}")
